@@ -83,22 +83,51 @@ impl Storage {
 
     fn init(&self) -> Result<(), StorageError> {
         let conn = self.conn.lock().unwrap();
+        // Migrate legacy repos table (PK on name) to composite (org, name).
+        let repos_sql: Option<String> = conn
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE type='table' AND name='repos'",
+                [],
+                |r| r.get(0),
+            )
+            .ok();
+        if let Some(sql) = repos_sql {
+            if !sql.contains("PRIMARY KEY(org, name)") && !sql.contains("PRIMARY KEY (org, name)") {
+                let _ = conn.execute_batch(
+                    "CREATE TABLE repos_new (org TEXT NOT NULL DEFAULT 'default', name TEXT NOT NULL, PRIMARY KEY(org, name));
+                     INSERT OR IGNORE INTO repos_new(org, name) SELECT org, name FROM repos;
+                     DROP TABLE repos;
+                     ALTER TABLE repos_new RENAME TO repos;",
+                );
+            }
+        }
+        // Migrate legacy reports table to include org column.
+        let reports_sql: Option<String> = conn
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE type='table' AND name='reports'",
+                [],
+                |r| r.get(0),
+            )
+            .ok();
+        if let Some(sql) = reports_sql {
+            if !sql.contains("org TEXT") {
+                let _ = conn.execute("ALTER TABLE reports ADD COLUMN org TEXT NOT NULL DEFAULT 'default'", []);
+            }
+        }
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS orgs (name TEXT PRIMARY KEY, created_at TEXT NOT NULL, tier TEXT NOT NULL DEFAULT 'community');
-             CREATE TABLE IF NOT EXISTS sso_configs (org TEXT PRIMARY KEY, provider TEXT NOT NULL, issuer TEXT NOT NULL, client_id TEXT NOT NULL, client_secret TEXT NOT NULL, redirect_uri TEXT NOT NULL, scopes TEXT NOT NULL);
-             CREATE TABLE IF NOT EXISTS repos (name TEXT PRIMARY KEY, org TEXT NOT NULL DEFAULT 'default');
+             CREATE TABLE IF NOT EXISTS repos (org TEXT NOT NULL DEFAULT 'default', name TEXT NOT NULL, PRIMARY KEY(org, name));
              CREATE TABLE IF NOT EXISTS reports (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                org TEXT NOT NULL DEFAULT 'default',
                 repo TEXT NOT NULL,
                 commit_sha TEXT NOT NULL,
                 branch TEXT,
                 scanned_at TEXT NOT NULL,
                 report_json TEXT NOT NULL,
-                UNIQUE(repo, commit_sha),
-                FOREIGN KEY(repo) REFERENCES repos(name)
+                UNIQUE(org, repo, commit_sha)
              );",
         )?;
-        // Backfill org column for older schemas.
         let _ = conn.execute(
             "ALTER TABLE repos ADD COLUMN org TEXT NOT NULL DEFAULT 'default'",
             [],
@@ -130,12 +159,12 @@ impl Storage {
             params![org, now],
         )?;
         conn.execute(
-            "INSERT OR REPLACE INTO repos(name, org) VALUES (?1, ?2)",
-            params![repo, org],
+            "INSERT OR REPLACE INTO repos(org, name) VALUES (?1, ?2)",
+            params![org, repo],
         )?;
         conn.execute(
-            "INSERT OR REPLACE INTO reports(repo, commit_sha, branch, scanned_at, report_json) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![repo, commit, branch, now, json],
+            "INSERT OR REPLACE INTO reports(org, repo, commit_sha, branch, scanned_at, report_json) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![org, repo, commit, branch, now, json],
         )?;
         Ok(conn.last_insert_rowid())
     }
@@ -247,43 +276,38 @@ impl Storage {
         Ok(cfg)
     }
 
-    pub fn list_reports(&self, repo: &str) -> Result<Vec<ReportRow>, StorageError> {
+    pub fn list_reports(&self, org: Option<&str>, repo: &str) -> Result<Vec<ReportRow>, StorageError> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
-            "SELECT id, repo, commit_sha, branch, scanned_at, report_json FROM reports WHERE repo = ?1 ORDER BY id DESC",
+            "SELECT id, repo, commit_sha, branch, scanned_at, report_json FROM reports WHERE (?1 IS NULL OR org = ?1) AND repo = ?2 ORDER BY id DESC",
         )?;
-        let rows = stmt.query_map(params![repo], |row| {
-            let id: i64 = row.get(0)?;
-            let repo: String = row.get(1)?;
-            let commit: String = row.get(2)?;
-            let branch: Option<String> = row.get(3)?;
-            let scanned_at: String = row.get(4)?;
-            let report_json: String = row.get(5)?;
-            Ok((id, repo, commit, branch, scanned_at, report_json))
+        let rows = stmt.query_map(rusqlite::params![org, repo], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, Option<String>>(3)?,
+                row.get::<_, String>(4)?,
+                row.get::<_, String>(5)?,
+            ))
         })?;
         let mut out = Vec::new();
         for r in rows {
             let (id, repo, commit, branch, scanned_at, report_json) = r?;
             let report: ScanReport = serde_json::from_str(&report_json)?;
-            out.push(ReportRow {
-                id,
-                repo,
-                commit,
-                branch,
-                scanned_at,
-                report,
-            });
+            out.push(ReportRow { id, repo, commit, branch, scanned_at, report });
         }
         Ok(out)
     }
 
     pub fn drift(
         &self,
+        org: Option<&str>,
         repo: &str,
         from: Option<i64>,
         to: Option<i64>,
     ) -> Result<DriftResult, StorageError> {
-        let reports = self.list_reports(repo)?;
+        let reports = self.list_reports(org, repo)?;
         if reports.len() < 2 {
             return Err(StorageError::NotFound("need at least two reports".into()));
         }
@@ -327,8 +351,8 @@ impl Storage {
         })
     }
 
-    pub fn timeline(&self, repo: &str) -> Result<Vec<TimelinePoint>, StorageError> {
-        let reports = self.list_reports(repo)?;
+    pub fn timeline(&self, org: Option<&str>, repo: &str) -> Result<Vec<TimelinePoint>, StorageError> {
+        let reports = self.list_reports(org, repo)?;
         // list_reports returns newest first; reverse to chronological.
         let mut pts: Vec<TimelinePoint> = reports
             .into_iter()

@@ -53,10 +53,10 @@ fn storage_round_trips_reports_and_computes_drift() {
     assert_eq!(repos[0].name, "repo1");
     assert_eq!(repos[0].report_count, 2);
 
-    let reports = storage.list_reports("repo1").unwrap();
+    let reports = storage.list_reports(Some("default"), "repo1").unwrap();
     assert_eq!(reports.len(), 2);
 
-    let drift = storage.drift("repo1", None, None).unwrap();
+    let drift = storage.drift(Some("default"), "repo1", None, None).unwrap();
     assert_eq!(drift.resolved, 1);
     assert_eq!(drift.remaining, 1);
     assert_eq!(drift.new, 1);
@@ -70,6 +70,6 @@ fn drift_requires_two_reports() {
     storage
         .insert_report("default", "repo1", "commit1", None, &r1)
         .unwrap();
-    let err = storage.drift("repo1", None, None).unwrap_err();
+    let err = storage.drift(Some("default"), "repo1", None, None).unwrap_err();
     assert!(matches!(err, StorageError::NotFound(_)));
 }
