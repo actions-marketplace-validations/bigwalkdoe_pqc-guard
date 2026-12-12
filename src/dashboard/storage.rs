@@ -85,6 +85,7 @@ impl Storage {
         let conn = self.conn.lock().unwrap();
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS orgs (name TEXT PRIMARY KEY, created_at TEXT NOT NULL, tier TEXT NOT NULL DEFAULT 'community');
+             CREATE TABLE IF NOT EXISTS sso_configs (org TEXT PRIMARY KEY, provider TEXT NOT NULL, issuer TEXT NOT NULL, client_id TEXT NOT NULL, client_secret TEXT NOT NULL, redirect_uri TEXT NOT NULL, scopes TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS repos (name TEXT PRIMARY KEY, org TEXT NOT NULL DEFAULT 'default');
              CREATE TABLE IF NOT EXISTS reports (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -218,6 +219,32 @@ impl Storage {
         let mut stmt = conn.prepare("SELECT tier FROM orgs WHERE name = ?1")?;
         let tier: String = stmt.query_row(params![org], |r| r.get(0))?;
         Ok(tier)
+    }
+
+    pub fn save_sso_config(&self, cfg: &crate::dashboard::sso::SsoConfig) -> Result<(), StorageError> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT OR REPLACE INTO sso_configs(org, provider, issuer, client_id, client_secret, redirect_uri, scopes) VALUES (?1,?2,?3,?4,?5,?6,?7)",
+            params![cfg.org, cfg.provider, cfg.issuer, cfg.client_id, cfg.client_secret, cfg.redirect_uri, cfg.scopes],
+        )?;
+        Ok(())
+    }
+
+    pub fn get_sso_config(&self, org: &str) -> Result<crate::dashboard::sso::SsoConfig, StorageError> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare("SELECT org, provider, issuer, client_id, client_secret, redirect_uri, scopes FROM sso_configs WHERE org = ?1")?;
+        let cfg = stmt.query_row(params![org], |r| {
+            Ok(crate::dashboard::sso::SsoConfig {
+                org: r.get(0)?,
+                provider: r.get(1)?,
+                issuer: r.get(2)?,
+                client_id: r.get(3)?,
+                client_secret: r.get(4)?,
+                redirect_uri: r.get(5)?,
+                scopes: r.get(6)?,
+            })
+        })?;
+        Ok(cfg)
     }
 
     pub fn list_reports(&self, repo: &str) -> Result<Vec<ReportRow>, StorageError> {
