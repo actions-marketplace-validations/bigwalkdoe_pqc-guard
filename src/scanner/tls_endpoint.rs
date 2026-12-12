@@ -73,7 +73,11 @@ pub fn scan_endpoint(endpoint: &str) -> Result<Vec<CryptoFinding>, String> {
                 line_start: 1,
                 line_end: 1,
                 language: "tls".to_string(),
-                primitive: prim,
+                primitive: match kind {
+                    "key" => format!("{} (certificate key)", prim),
+                    "sig" => format!("{} (certificate signature)", prim),
+                    _ => prim.clone(),
+                },
                 bits: None,
                 curve: None,
                 risk: QuantumRisk::Critical,
@@ -81,6 +85,34 @@ pub fn scan_endpoint(endpoint: &str) -> Result<Vec<CryptoFinding>, String> {
                 nist_replacement: "Migrate to ML-KEM (FIPS 203) / ML-DSA (FIPS 204)".to_string(),
                 recommended_crate_or_pkg: "rustls + aws-lc-rs".to_string(),
             });
+        }
+    }
+
+    // Capture negotiated key-exchange group from openssl output (distinct from cert).
+    for line in text.lines() {
+        if let Some(rest) = line.trim().strip_prefix("Server Temp Key:") {
+            let group = rest.trim().to_string();
+            if !group.is_empty() {
+                let prim = format!("TLS key exchange: {}", group);
+                let fingerprint = uuid5(&format!("{endpoint}\\x1ftls:{prim}"));
+                let id = uuid5(&format!("{fingerprint}\\x1f1"));
+                findings.push(CryptoFinding {
+                    id,
+                    fingerprint,
+                    rule_id: "pqc-tls-endpoint".to_string(),
+                    file_path: endpoint.to_string(),
+                    line_start: 1,
+                    line_end: 1,
+                    language: "tls".to_string(),
+                    primitive: prim,
+                    bits: None,
+                    curve: None,
+                    risk: QuantumRisk::Critical,
+                    code_snippet: String::new(),
+                    nist_replacement: "Migrate to ML-KEM (FIPS 203) hybrid key exchange".to_string(),
+                    recommended_crate_or_pkg: "rustls + aws-lc-rs".to_string(),
+                });
+            }
         }
     }
 
