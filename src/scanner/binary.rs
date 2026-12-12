@@ -26,12 +26,27 @@ pub fn is_binary(path: &Path) -> bool {
         || (bytes[0] == b'M' && bytes[1] == b'Z')
 }
 
+const DEFAULT_MAX_BINARY_BYTES: usize = 50 * 1024 * 1024;
+
+pub fn max_binary_bytes() -> usize {
+    std::env::var("PQC_GUARD_MAX_BINARY_BYTES")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(DEFAULT_MAX_BINARY_BYTES)
+}
+
 pub fn scan_binary(root: &Path, path: &Path) -> Vec<CryptoFinding> {
     let rel = path
         .strip_prefix(root)
         .unwrap_or(path)
         .display()
         .to_string();
+    let Ok(meta) = std::fs::metadata(path) else {
+        return vec![];
+    };
+    if meta.len() as usize > max_binary_bytes() {
+        return vec![];
+    }
     let Ok(bytes) = std::fs::read(path) else {
         return vec![];
     };
