@@ -82,7 +82,9 @@
       <a href="#problem">Why</a>
       <a href="#roles">Roles</a>
       <a href="#how">How it works</a>
+      <a href="#whatsnew">What's New</a>
       <a href="#pricing">Pricing</a>
+      <a href="#contracts">Contracts</a>
       <a href="https://github.com/bigwalkdoe/pqc-guard">GitHub</a>
     </div>
   </div>
@@ -93,7 +95,7 @@
     <div class="eyebrow">OPEN-SOURCE RUST CLI &amp; MCP SERVER FOR POST-QUANTUM MIGRATION</div>
     <h1>Find and fix quantum-vulnerable cryptography before your next audit.</h1>
     <p class="sub">pqc-guard scans multi-million-line codebases in milliseconds, generates audit-ready CycloneDX CBOMs, and gives your AI coding agents verified NIST FIPS 203/204 recipes to refactor legacy RSA and ECC without breaking production.</p>
-    <a class="cta primary" href="https://github.com/bigwalkdoe/pqc-guard#install">brew install pqc-guard</a>
+    <a class="cta primary" href="https://github.com/bigwalkdoe/pqc-guard#install">cargo install pqc-guard</a>
     <a class="cta secondary" href="https://pqc-guard.fly.dev">Book an Enterprise Demo →</a>
     <p class="trust"><span>Apache 2.0 Core</span> • <span>Zero-Telemetry Local Execution</span> • <span>NIST FIPS 203 / 204 / 205 Ready</span> • <span>DORA &amp; NIS2 Aligned</span></p>
 
@@ -108,6 +110,21 @@
       <div class="dim">&nbsp;</div>
       <div class="ok">✔ CycloneDX CBOM exported to ./cbom.json</div>
       <div class="info">ℹ Run `pqc-guard mcp` to auto-remediate in Cursor, Claude Code, or Copilot.</div>
+    </div>
+  </div>
+</section>
+
+<section id="whatsnew">
+  <div class="container">
+    <h2>What's New in v0.6.0</h2>
+    <p style="text-align:center;max-width:760px;margin:0 auto 2rem;">The latest release ships secret scanning, multi-provider billing, and production-hardened dashboarding.</p>
+    <div class="grid">
+      <div class="card"><h3>Secret Scanning</h3><p>9 gitleaks-style rules for AWS keys, GitHub tokens, private keys, JWTs, and hardcoded passwords. Runs automatically during <code>scan</code>.</p></div>
+      <div class="card"><h3>Paystack + Stripe Billing</h3><p>Multi-provider payments with initialize, verify, and webhook handlers for both Stripe and Paystack.</p></div>
+      <div class="card"><h3>SSO / SAML Scaffolding</h3><p>OIDC login/callback and SAML metadata endpoints for enterprise identity providers.</p></div>
+      <div class="card"><h3>Always-On Dashboard</h3><p>Multi-tenant org scoping, drift tracking, trend charts, webhook alerts — now runs 24/7.</p></div>
+      <div class="card"><h3>6-Language Scanning</h3><p>Go, Python, Rust, Java, C++, plus X.509 certs, lockfiles, and ELF/Mach-O/PE binaries.</p></div>
+      <div class="card"><h3>MCP Registry Listings</h3><p>Published to Smithery and Docker Hub. Install via <code>smithery install pqc-guard</code> or <code>docker run</code>.</p></div>
     </div>
   </div>
 </section>
@@ -192,13 +209,16 @@
 <section id="contracts">
   <div class="container">
     <h2>Enterprise Contracts &amp; Compliance</h2>
-    <p style="text-align:center;max-width:760px;margin:0 auto 2rem;">Built for procurement, legal, and audit teams. Every engagement ships with contractual guarantees and auditor-ready evidence.</p>
+    <p style="text-align:center;max-width:760px;margin:0 auto 2rem;">Built for procurement, legal, and audit teams. Every engagement ships with contractual guarantees, auditor-ready evidence, and a named security contact.</p>
     <div class="grid">
       <div class="card"><h3>Master Service Agreement</h3><p>Standard MSA with SLA, data processing addendum, and security exhibit. Custom terms available for regulated industries.</p></div>
       <div class="card"><h3>Compliance Evidence Pack</h3><p>One-click export: CycloneDX CBOM, SARIF, remediation timeline, and signed audit trail for NIST, FedRAMP, DORA, NIS2.</p></div>
       <div class="card"><h3>Air-Gapped Deployment</h3><p>Runs entirely inside your VPC. Zero external telemetry. Mandatory for defense and banking buyers.</p></div>
       <div class="card"><h3>SSO / SAML / RBAC</h3><p>Enterprise access controls with role-based permissions and audit logging.</p></div>
+      <div class="card"><h3>Security Questionnaire</h3><p>Pre-filled SIG, CAIQ, and custom vendor questionnaires. SOC 2 Type II and ISO 27001 reports on request.</p></div>
+      <div class="card"><h3>Named Security Contact</h3><p>Dedicated security engineer for the life of the contract. Direct Slack channel and 4-hour critical response SLA.</p></div>
     </div>
+    <p style="text-align:center;margin-top:2rem;color:var(--muted);font-size:.9rem;">Ready to talk contracts? <a href="https://pqc-guard.fly.dev" style="color:var(--accent);">Schedule a CISO briefing</a> or email security@pqc-guard.dev.</p>
   </div>
 </section>
 
@@ -215,7 +235,7 @@
   <div class="container">
     pqc-guard: Post-quantum crypto, found and fixed.<br>
     <a href="https://github.com/bigwalkdoe/pqc-guard">GitHub</a> ·
-    <a href="https://github.com/bigwalkdoe/pqc-guard#install">Docs</a> ·
+    <a href="https://github.com/bigwalkdoe/pqc-guard/blob/main/README.md">Docs</a> ·
     Apache 2.0 / MIT licensed. © 2026.
   </div>
 </footer>

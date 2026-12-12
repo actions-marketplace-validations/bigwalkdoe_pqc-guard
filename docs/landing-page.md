@@ -54,6 +54,8 @@ pqc-guard turns "we think we're fine" into a signed, timestamped, auditable reco
 - **Runtime & container scanning.** Go beyond source code: scan compiled containers, TLS endpoints, and lockfiles (Cargo.lock, go.mod, requirements.txt) for transitive weak crypto.
 - **Air-gapped & self-hosted.** Runs entirely inside your VPC. Zero external telemetry. Mandatory for defense and banking.
 - **SSO/SAML, RBAC, dedicated SLA.** Enterprise access controls and custom Tree-sitter rule authoring support.
+- **Security questionnaire support.** Pre-filled SIG, CAIQ, and custom vendor questionnaires. SOC 2 Type II and ISO 27001 reports on request.
+- **Named security contact.** Dedicated security engineer for the life of the contract with a 4-hour critical response SLA.
 - **Anchored pricing.** A single Big Four cryptographic readiness audit costs €50k–€150k. An annual Enterprise license starts at €35k — and it's continuous, not a point-in-time snapshot.
 
 **CTA:** Book a 20-minute compliance walkthrough with our team.
