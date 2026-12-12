@@ -34,6 +34,11 @@ async fn main() {
             .and_then(|p| std::fs::read_to_string(p).ok())
             .map(|s| s.trim().to_string())
     });
+    let addr: SocketAddr = cli.bind.parse().expect("invalid bind address");
+    if !addr.ip().is_loopback() && token.is_none() {
+        eprintln!("ERROR: refusing to start on a non-loopback address without PQC_DASHBOARD_TOKEN. Set --token or PQC_DASHBOARD_TOKEN.");
+        std::process::exit(1);
+    }
     let state = AppState {
         storage: std::sync::Arc::new(storage),
         token,
@@ -42,7 +47,6 @@ async fn main() {
         rate: std::sync::Arc::new(std::sync::Mutex::new((0, std::time::Instant::now()))),
     };
     let app = dashboard::api::router(state);
-    let addr: SocketAddr = cli.bind.parse().expect("invalid bind address");
     println!("pqc-guard-dashboard listening on http://{}", addr);
     let listener = tokio::net::TcpListener::bind(addr)
         .await
