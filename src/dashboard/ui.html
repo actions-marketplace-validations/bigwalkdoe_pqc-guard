@@ -19,9 +19,10 @@
 <h1>pqc-guard dashboard</h1>
 <p class="muted">Org-wide post-quantum crypto drift. Ingest reports with <code>POST /api/reports</code>.</p>
 <div style="margin:1rem 0;">
-  <label>Tier: <span id="tier">community</span></label>
+  <label>Org: <input id="org" value="default" style="width:160px;" /></label>
+  <label style="margin-left:1rem;">Email: <input id="email" placeholder="you@example.com" style="width:200px;" /></label>
+  <label style="margin-left:1rem;">Tier: <span id="tier">community</span></label>
   <button onclick="upgrade('team')" style="margin-left:1rem;">Upgrade to Team ($49/dev/mo)</button>
-  <button onclick="upgrade('enterprise')">Enterprise (contact sales)</button>
 </div>
 
 <div class="card">
@@ -47,13 +48,15 @@
 <script>
 async function upgrade(tier) {
   const org = document.getElementById('org').value || 'default';
-  const r = await fetch('/api/billing/checkout', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ org, tier, seats: 5, success_url: window.location.href, cancel_url: window.location.href }) });
+  const email = document.getElementById('email').value || 'buyer@example.com';
+  const r = await fetch('/api/paystack/initialize', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ org, tier, email, callback_url: window.location.href }) });
   if (!r.ok) { alert('Upgrade failed'); return; }
   const d = await r.json();
-  window.location.href = d.checkout_url;
+  window.location.href = d.authorization_url;
 }
 async function loadRepos() {
-  const r = await fetch('/api/repos');
+  const org = (document.getElementById('org') && document.getElementById('org').value) || 'default';
+const r = await fetch('/api/repos?org=' + encodeURIComponent(org));
   const repos = await r.json();
   const tbody = document.querySelector('#repos tbody');
   tbody.innerHTML = '';
