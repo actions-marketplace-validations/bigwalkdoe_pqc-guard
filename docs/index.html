@@ -9,7 +9,7 @@
   :root { --bg:#0a0e14; --fg:#e6edf3; --muted:#8b949e; --accent:#58a6ff; --card:#161b22; --border:#30363d; --green:#3fb950; --yellow:#d29922; --red:#f85149; }
   * { box-sizing: border-box; }
   html { scroll-behavior: smooth; }
-  body { margin:0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; background:var(--bg); color:var(--fg); line-height:1.6; -webkit-font-smoothing: antialiased; }
+  body { margin:0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; font-size: 17px; background:var(--bg); color:var(--fg); line-height:1.6; -webkit-font-smoothing: antialiased; }
   a { transition: opacity .15s ease, transform .15s ease; }
   a:hover { opacity: .85; }
   .container { max-width: 1100px; margin: 0 auto; padding: 0 1.5rem; }
@@ -33,7 +33,7 @@
   .card { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 1.5rem; transition: border-color .2s ease, transform .2s ease; }
   .card:hover { border-color: var(--accent); transform: translateY(-2px); }
   .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 1rem; }
-  .terminal { background: #0d1117; border: 1px solid var(--border); border-radius: 8px; padding: 1.25rem; font-family: "SF Mono", Menlo, Consolas, monospace; font-size: .85rem; text-align:left; overflow-x:auto; margin: 2rem auto; max-width: 760px; }
+  .terminal { background: #0d1117; border: 1px solid var(--border); border-radius: 8px; padding: 1.5rem; font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 1.05rem; text-align:left; overflow-x:auto; margin: 2rem auto; max-width: 960px; }
   .terminal .line { margin: .25rem 0; white-space: pre; }
   .terminal .crit { color: var(--red); }
   .terminal .mod { color: var(--yellow); }
