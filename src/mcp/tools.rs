@@ -33,6 +33,37 @@ pub struct GetRemediationRecipeRequest {
 }
 
 /// Scan a directory and return the report as JSON.
+/// Resolve the set of authorized workspace roots. Defaults to the current working directory.
+fn authorized_roots() -> Vec<std::path::PathBuf> {
+    if let Ok(val) = std::env::var("PQC_GUARD_WORKSPACE_ROOTS") {
+        val.split(',')
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .map(std::path::PathBuf::from)
+            .collect()
+    } else {
+        vec![std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."))]
+    }
+}
+
+/// Canonicalize and validate that `requested` stays within an authorized root.
+fn authorize_path(requested: &str) -> Result<std::path::PathBuf, String> {
+    let requested_path = Path::new(requested);
+    let canonical = requested_path
+        .canonicalize()
+        .map_err(|e| format!("invalid path `{requested}`: {e}"))?;
+    for root in authorized_roots() {
+        if let Ok(root_canonical) = root.canonicalize() {
+            if canonical.starts_with(&root_canonical) {
+                return Ok(canonical);
+            }
+        }
+    }
+    Err(format!(
+        "path `{requested}` is outside authorized workspace roots"
+    ))
+}
+
 pub fn scan_codebase_impl(req: &ScanRepoRequest) -> Result<String, String> {
     let severity = req
         .severity
@@ -44,7 +75,8 @@ pub fn scan_codebase_impl(req: &ScanRepoRequest) -> Result<String, String> {
             "invalid severity `{severity}`; expected `all` or `critical`"
         ));
     }
-    let report = scan_directory(Path::new(&req.path)).map_err(|error| error.to_string())?;
+    let path = authorize_path(&req.path)?;
+    let report = scan_directory(&path).map_err(|error| error.to_string())?;
     let report = if severity == "critical" {
         filter_critical(&report)
     } else {
@@ -119,7 +151,7 @@ impl PqcServer {
 
 #[tool_handler(
     name = "pqc-guard",
-    version = "0.1.0",
+    version = "0.6.0",
     instructions = "Use scan_codebase first to find quantum-vulnerable cryptography, then \
                     get_pqc_remediation_recipe with the reported language and primitive. Re-run \
                     scan_codebase after the migration to confirm the finding is gone."
