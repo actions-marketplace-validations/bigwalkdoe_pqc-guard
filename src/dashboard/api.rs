@@ -37,6 +37,7 @@ pub struct IngestBody {
 
 #[derive(Deserialize)]
 pub struct DriftQuery {
+    pub org: Option<String>,
     pub from: Option<i64>,
     pub to: Option<i64>,
 }
@@ -90,12 +91,13 @@ async fn list_repos(
 async fn list_reports(
     State(state): State<AppState>,
     Path(repo): Path<String>,
+    Query(q): Query<OrgQuery>,
     headers: axum::http::HeaderMap,
 ) -> Result<Json<Vec<crate::dashboard::ReportRow>>, StatusCode> {
     check_auth(&state, &headers)?;
     state
         .storage
-        .list_reports(&repo)
+        .list_reports(q.org.as_deref(), &repo)
         .map(Json)
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
 }
@@ -109,7 +111,7 @@ async fn drift(
     check_auth(&state, &headers)?;
     state
         .storage
-        .drift(&repo, q.from, q.to)
+        .drift(q.org.as_deref(), &repo, q.from, q.to)
         .map(Json)
         .map_err(|e| match e {
             crate::dashboard::StorageError::NotFound(_) => StatusCode::NOT_FOUND,
@@ -120,12 +122,13 @@ async fn drift(
 async fn timeline(
     State(state): State<AppState>,
     Path(repo): Path<String>,
+    Query(q): Query<OrgQuery>,
     headers: axum::http::HeaderMap,
 ) -> Result<Json<Vec<crate::dashboard::TimelinePoint>>, StatusCode> {
     check_auth(&state, &headers)?;
     state
         .storage
-        .timeline(&repo)
+        .timeline(q.org.as_deref(), &repo)
         .map(Json)
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
 }
@@ -170,7 +173,7 @@ async fn ingest(
         )
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     if let Some(url) = &state.webhook_url {
-        if let Ok(drift) = state.storage.drift(&body.repo, None, None) {
+        if let Ok(drift) = state.storage.drift(None, &body.repo, None, None) {
             if drift.new > 0 {
                 let payload = serde_json::json!({
                     "repo": body.repo,
