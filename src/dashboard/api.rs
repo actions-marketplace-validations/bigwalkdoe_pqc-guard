@@ -109,7 +109,10 @@ fn token_is_valid(state: &AppState, token: &str) -> bool {
             return true;
         }
     }
-    state.tenants.contains_key(token)
+    if state.tenants.contains_key(token) {
+        return true;
+    }
+    state.storage.validate_tenant_token(token).is_some()
 }
 
 fn check_auth(state: &AppState, headers: &axum::http::HeaderMap) -> Result<(), StatusCode> {
@@ -140,12 +143,13 @@ pub(crate) fn authenticated_org(
     if state.token.as_deref() == Some(provided.as_str()) {
         return Ok(None);
     }
-    state
-        .tenants
-        .get(&provided)
-        .cloned()
-        .map(Some)
-        .ok_or(StatusCode::UNAUTHORIZED)
+    if let Some(org) = state.tenants.get(&provided).cloned() {
+        return Ok(Some(org));
+    }
+    if let Some((org, _)) = state.storage.validate_tenant_token(&provided) {
+        return Ok(Some(org));
+    }
+    Err(StatusCode::UNAUTHORIZED)
 }
 
 /// Reject a request that tries to act on an organization other than its authenticated tenant.
@@ -161,6 +165,9 @@ pub(crate) fn authenticated_role(state: &AppState, headers: &axum::http::HeaderM
         }
         if let Some(role) = state.tenant_roles.get(&provided) {
             return role.clone();
+        }
+        if let Some((_, role)) = state.storage.validate_tenant_token(&provided) {
+            return role;
         }
     }
     "viewer".to_string()
@@ -415,15 +422,19 @@ async fn onboard(
     if body.org.trim().is_empty() {
         return Err(StatusCode::BAD_REQUEST);
     }
-    let token = uuid::Uuid::new_v4().to_string();
+    let tier = body.tier.clone().unwrap_or_else(|| "community".to_string());
     state
         .storage
-        .set_org_tier(&body.org, body.tier.as_deref().unwrap_or("community"))
+        .set_org_tier(&body.org, &tier)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let token = state
+        .storage
+        .issue_tenant_token(&body.org, "admin")
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(Json(serde_json::json!({
         "org": body.org,
         "token": token,
-        "tier": body.tier.unwrap_or_else(|| "community".to_string()),
+        "tier": tier,
     })))
 }
 
