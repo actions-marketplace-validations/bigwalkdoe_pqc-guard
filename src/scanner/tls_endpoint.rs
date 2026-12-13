@@ -89,32 +89,27 @@ pub fn scan_endpoint(endpoint: &str) -> Result<Vec<CryptoFinding>, String> {
     }
 
     // Capture negotiated key-exchange group from openssl output (distinct from cert).
-    for line in text.lines() {
-        if let Some(rest) = line.trim().strip_prefix("Server Temp Key:") {
-            let group = rest.trim().to_string();
-            if !group.is_empty() {
-                let prim = format!("TLS key exchange: {}", group);
-                let fingerprint = uuid5(&format!("{endpoint}\\x1ftls:{prim}"));
-                let id = uuid5(&format!("{fingerprint}\\x1f1"));
-                findings.push(CryptoFinding {
-                    id,
-                    fingerprint,
-                    rule_id: "pqc-tls-endpoint".to_string(),
-                    file_path: endpoint.to_string(),
-                    line_start: 1,
-                    line_end: 1,
-                    language: "tls".to_string(),
-                    primitive: prim,
-                    bits: None,
-                    curve: None,
-                    risk: QuantumRisk::Critical,
-                    code_snippet: String::new(),
-                    nist_replacement: "Migrate to ML-KEM (FIPS 203) hybrid key exchange"
-                        .to_string(),
-                    recommended_crate_or_pkg: "rustls + aws-lc-rs".to_string(),
-                });
-            }
-        }
+    if let Some(group) = parse_server_temp_key(&text) {
+        let prim = format!("TLS key exchange: {}", group);
+        let fingerprint = uuid5(&format!("{endpoint}\\x1ftls:{prim}"));
+        let id = uuid5(&format!("{fingerprint}\\x1f1"));
+        findings.push(CryptoFinding {
+            id,
+            fingerprint,
+            rule_id: "pqc-tls-endpoint".to_string(),
+            file_path: endpoint.to_string(),
+            line_start: 1,
+            line_end: 1,
+            language: "tls".to_string(),
+            primitive: prim,
+            bits: None,
+            curve: None,
+            risk: QuantumRisk::Critical,
+            code_snippet: "probe: openssl s_client; negotiated group from Server Temp Key"
+                .to_string(),
+            nist_replacement: "Migrate to ML-KEM (FIPS 203) hybrid key exchange".to_string(),
+            recommended_crate_or_pkg: "rustls + aws-lc-rs".to_string(),
+        });
     }
 
     // dedup by primitive
@@ -125,6 +120,51 @@ pub fn scan_endpoint(endpoint: &str) -> Result<Vec<CryptoFinding>, String> {
         // Could be PQC or unknown; report as info? Return empty = no classical found
     }
     Ok(findings)
+}
+
+/// Extract the negotiated group from an `openssl s_client` transcript, if present.
+fn parse_server_temp_key(text: &str) -> Option<String> {
+    text.lines().find_map(|line| {
+        line.trim()
+            .strip_prefix("Server Temp Key:")
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_negotiated_group_when_reported() {
+        let text = "Server Temp Key: X25519, 253 bits\n";
+        assert_eq!(
+            parse_server_temp_key(text),
+            Some("X25519, 253 bits".to_string())
+        );
+    }
+
+    #[test]
+    fn absent_group_is_indeterminate() {
+        let text = "Protocol  : TLSv1.3\nCipher    : TLS_AES_256_GCM_SHA384\n";
+        assert_eq!(parse_server_temp_key(text), None);
+    }
+
+    #[test]
+    fn cert_and_kex_are_independent_fields() {
+        // Certificate primitives are labelled separately from the negotiated group.
+        assert_eq!(oid_to_primitive("1.2.840.113549.1.1.1"), Some("RSA".into()));
+        assert_eq!(
+            sig_oid_to_primitive("1.2.840.10045.4.3.2"),
+            Some("ECDSA".into())
+        );
+        assert_eq!(
+            parse_server_temp_key("Server Temp Key: X25519"),
+            Some("X25519".into())
+        );
+    }
 }
 
 fn oid_to_primitive(oid: &str) -> Option<String> {
