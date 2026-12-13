@@ -77,6 +77,13 @@ pub struct FindingHit {
     pub nist_replacement: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OrgInfo {
+    pub name: String,
+    pub tier: String,
+    pub created_at: String,
+}
+
 pub struct Storage {
     conn: Mutex<Connection>,
 }
@@ -335,6 +342,19 @@ impl Storage {
             params![org, repo],
         )?;
         Ok(())
+    }
+
+    pub fn list_orgs(&self) -> Result<Vec<OrgInfo>, StorageError> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare("SELECT name, tier, created_at FROM orgs ORDER BY name")?;
+        let rows = stmt.query_map([], |r| {
+            Ok(OrgInfo {
+                name: r.get(0)?,
+                tier: r.get(1)?,
+                created_at: r.get(2)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
     pub fn set_org_tier(&self, org: &str, tier: &str) -> Result<(), StorageError> {
