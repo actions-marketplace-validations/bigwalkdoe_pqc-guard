@@ -258,6 +258,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/repos", get(list_repos))
         .route("/api/overview", get(org_overview))
         .route("/api/export", get(export_report))
+        .route("/api/export/csv", get(export_csv))
         .route("/api/tier", get(get_tier).post(set_tier))
         .route("/api/alerts", get(list_alerts))
         .route("/api/version", get(version_info))
@@ -569,6 +570,43 @@ async fn set_tier(
         .set_org_tier(&org, &body.tier)
         .map(|_| StatusCode::NO_CONTENT)
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
+}
+
+async fn export_csv(
+    State(state): State<AppState>,
+    Query(q): Query<OrgQuery>,
+    headers: axum::http::HeaderMap,
+) -> Result<Response, StatusCode> {
+    check_auth(&state, &headers)?;
+    let org = authenticated_org(&state, &headers)?
+        .or(q.org)
+        .unwrap_or_else(|| "default".to_string());
+    let overview = state
+        .storage
+        .org_overview(&org)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let mut csv = String::from("repo,findings,critical,moderate,last_commit,last_scanned_at\n");
+    for r in &overview.repos {
+        csv.push_str(&format!(
+            "{},{},{},{},{},{}\n",
+            r.name,
+            r.total,
+            r.critical,
+            r.moderate,
+            r.latest_commit.clone().unwrap_or_default(),
+            r.last_scanned_at.clone().unwrap_or_default()
+        ));
+    }
+    let mut resp = Response::new(csv.into());
+    resp.headers_mut()
+        .insert(header::CONTENT_TYPE, "text/csv".parse().unwrap());
+    resp.headers_mut().insert(
+        header::CONTENT_DISPOSITION,
+        format!("attachment; filename=\"pqc-guard-{}.csv\"", org)
+            .parse()
+            .unwrap(),
+    );
+    Ok(resp)
 }
 
 async fn export_report(
