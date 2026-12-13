@@ -122,7 +122,7 @@
     <div class="grid">
       <div class="card"><h3>Secret Scanning</h3><p>9 gitleaks-style rules for AWS keys, GitHub tokens, private keys, JWTs, and hardcoded passwords. Runs automatically during <code>scan</code> and redacts values in every export.</p></div>
       <div class="card"><h3>Paystack + Stripe Billing</h3><p>Paystack initialize, verify and signed webhook handlers; Stripe checkout and tier lookup (no Stripe webhook yet).</p></div>
-      <div class="card"><h3>OIDC SSO (Experimental)</h3><p>OIDC login/callback with one-time state nonces. SAML is planned; it is not exposed until XML signature validation ships.</p></div>
+      <div class="card"><h3>OIDC + SAML SSO</h3><p>OIDC login/callback with one-time state nonces (experimental). SAML config, metadata, signature verification and ACS are implemented.</p></div>
       <div class="card"><h3>Self-Hosted Dashboard (Experimental)</h3><p>Token-scoped tenant isolation, drift tracking, trend data, and optional webhook alerts. Authentication is required by default.</p></div>
       <div class="card"><h3>5 Source Languages + Auxiliary Scanners</h3><p>AST parsers for Go, Python, Rust, Java, C++; plus X.509 certs, lockfiles, and ELF/Mach-O/PE binaries.</p></div>
       <div class="card"><h3>MCP Over Stdio</h3><p>Works with any stdio MCP client; the README has a copy-paste configuration. The included <code>Dockerfile.mcp</code> supports local container builds.</p></div>
