@@ -109,7 +109,8 @@ pub fn scan_endpoint(endpoint: &str) -> Result<Vec<CryptoFinding>, String> {
                     curve: None,
                     risk: QuantumRisk::Critical,
                     code_snippet: String::new(),
-                    nist_replacement: "Migrate to ML-KEM (FIPS 203) hybrid key exchange".to_string(),
+                    nist_replacement: "Migrate to ML-KEM (FIPS 203) hybrid key exchange"
+                        .to_string(),
                     recommended_crate_or_pkg: "rustls + aws-lc-rs".to_string(),
                 });
             }

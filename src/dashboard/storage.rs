@@ -111,7 +111,10 @@ impl Storage {
             .ok();
         if let Some(sql) = reports_sql {
             if !sql.contains("org TEXT") {
-                let _ = conn.execute("ALTER TABLE reports ADD COLUMN org TEXT NOT NULL DEFAULT 'default'", []);
+                let _ = conn.execute(
+                    "ALTER TABLE reports ADD COLUMN org TEXT NOT NULL DEFAULT 'default'",
+                    [],
+                );
             }
         }
         conn.execute_batch(
@@ -250,7 +253,10 @@ impl Storage {
         Ok(tier)
     }
 
-    pub fn save_sso_config(&self, cfg: &crate::dashboard::sso::SsoConfig) -> Result<(), StorageError> {
+    pub fn save_sso_config(
+        &self,
+        cfg: &crate::dashboard::sso::SsoConfig,
+    ) -> Result<(), StorageError> {
         let conn = self.conn.lock().unwrap();
         conn.execute(
             "INSERT OR REPLACE INTO sso_configs(org, provider, issuer, client_id, client_secret, redirect_uri, scopes) VALUES (?1,?2,?3,?4,?5,?6,?7)",
@@ -259,7 +265,10 @@ impl Storage {
         Ok(())
     }
 
-    pub fn get_sso_config(&self, org: &str) -> Result<crate::dashboard::sso::SsoConfig, StorageError> {
+    pub fn get_sso_config(
+        &self,
+        org: &str,
+    ) -> Result<crate::dashboard::sso::SsoConfig, StorageError> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare("SELECT org, provider, issuer, client_id, client_secret, redirect_uri, scopes FROM sso_configs WHERE org = ?1")?;
         let cfg = stmt.query_row(params![org], |r| {
@@ -276,7 +285,11 @@ impl Storage {
         Ok(cfg)
     }
 
-    pub fn list_reports(&self, org: Option<&str>, repo: &str) -> Result<Vec<ReportRow>, StorageError> {
+    pub fn list_reports(
+        &self,
+        org: Option<&str>,
+        repo: &str,
+    ) -> Result<Vec<ReportRow>, StorageError> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
             "SELECT id, repo, commit_sha, branch, scanned_at, report_json FROM reports WHERE (?1 IS NULL OR org = ?1) AND repo = ?2 ORDER BY id DESC",
@@ -295,7 +308,14 @@ impl Storage {
         for r in rows {
             let (id, repo, commit, branch, scanned_at, report_json) = r?;
             let report: ScanReport = serde_json::from_str(&report_json)?;
-            out.push(ReportRow { id, repo, commit, branch, scanned_at, report });
+            out.push(ReportRow {
+                id,
+                repo,
+                commit,
+                branch,
+                scanned_at,
+                report,
+            });
         }
         Ok(out)
     }
@@ -351,7 +371,11 @@ impl Storage {
         })
     }
 
-    pub fn timeline(&self, org: Option<&str>, repo: &str) -> Result<Vec<TimelinePoint>, StorageError> {
+    pub fn timeline(
+        &self,
+        org: Option<&str>,
+        repo: &str,
+    ) -> Result<Vec<TimelinePoint>, StorageError> {
         let reports = self.list_reports(org, repo)?;
         // list_reports returns newest first; reverse to chronological.
         let mut pts: Vec<TimelinePoint> = reports

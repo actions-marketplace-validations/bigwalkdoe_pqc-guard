@@ -68,8 +68,16 @@ fn check(lang: Language, dir: &str) {
             );
         }
     }
-    let precision = if tp + fp == 0 { 1.0 } else { tp as f64 / (tp + fp) as f64 };
-    let recall = if tp + fn_count == 0 { 1.0 } else { tp as f64 / (tp + fn_count) as f64 };
+    let precision = if tp + fp == 0 {
+        1.0
+    } else {
+        tp as f64 / (tp + fp) as f64
+    };
+    let recall = if tp + fn_count == 0 {
+        1.0
+    } else {
+        tp as f64 / (tp + fn_count) as f64
+    };
     eprintln!(
         "{dir}: TP={tp} FP={fp} TN={tn} FN={fn_count} precision={precision:.3} recall={recall:.3}"
     );
