@@ -11,6 +11,7 @@ use x509_parser::prelude::*;
 use x509_parser::public_key::PublicKey;
 
 pub mod binary;
+pub mod container;
 pub mod deps;
 pub mod engine;
 pub mod rules;
