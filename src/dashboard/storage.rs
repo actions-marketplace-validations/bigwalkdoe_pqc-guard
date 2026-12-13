@@ -457,6 +457,15 @@ impl Storage {
             .ok()
     }
 
+    pub fn delete_org(&self, org: &str) -> Result<(), StorageError> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute("DELETE FROM reports WHERE org = ?1", params![org])?;
+        conn.execute("DELETE FROM repos WHERE org = ?1", params![org])?;
+        conn.execute("DELETE FROM tenant_tokens WHERE org = ?1", params![org])?;
+        conn.execute("DELETE FROM orgs WHERE name = ?1", params![org])?;
+        Ok(())
+    }
+
     pub fn set_org_tier(&self, org: &str, tier: &str) -> Result<(), StorageError> {
         let conn = self.conn.lock().unwrap();
         conn.execute(
