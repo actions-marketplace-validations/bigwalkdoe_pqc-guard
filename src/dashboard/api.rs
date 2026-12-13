@@ -243,6 +243,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/repos", get(list_repos))
         .route("/api/overview", get(org_overview))
         .route("/api/export", get(export_report))
+        .route("/api/tier", post(set_tier))
         .route("/api/repos/:repo/reports", get(list_reports))
         .route("/api/repos/:repo/drift", get(drift))
         .route("/api/repos/:repo/timeline", get(timeline))
@@ -271,6 +272,29 @@ async fn list_repos(
         .storage
         .list_repos(&org)
         .map(Json)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
+}
+
+#[derive(Deserialize)]
+struct TierBody {
+    org: Option<String>,
+    tier: String,
+}
+
+async fn set_tier(
+    State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
+    Json(body): Json<TierBody>,
+) -> Result<StatusCode, StatusCode> {
+    check_auth(&state, &headers)?;
+    require_admin(&state, &headers)?;
+    let org = authenticated_org(&state, &headers)?
+        .or(body.org)
+        .unwrap_or_else(|| "default".to_string());
+    state
+        .storage
+        .set_org_tier(&org, &body.tier)
+        .map(|_| StatusCode::NO_CONTENT)
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
 }
 
