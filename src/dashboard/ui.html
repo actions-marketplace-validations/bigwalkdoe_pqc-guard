@@ -68,7 +68,7 @@ async function loadOverview() {
   const d = await r.json();
   const el = document.getElementById('overview');
   if (!el) return;
-  const bars = d.repos.map(r => `<div style="margin:4px 0"><span style="display:inline-block;width:120px">${r.name}</span><span style="display:inline-block;background:#c00;height:10px;width:${Math.min(r.total*4,200)}px"></span> ${r.total} (${r.critical} crit)</div>`).join('');
+  const bars = d.repos.map(r => `<div style="margin:4px 0;cursor:pointer" onclick="document.getElementById('repo').value='${r.name}';loadDrift();loadTrend()"><span style="display:inline-block;width:120px">${r.name}</span><span style="display:inline-block;background:#c00;height:10px;width:${Math.min(r.total*4,200)}px"></span> ${r.total} (${r.critical} crit, last: ${r.last_scanned_at||'never'})</div>`).join('');
   el.innerHTML = `<div style="font-weight:bold;margin-bottom:6px">${d.org}: ${d.repo_count} repos, ${d.total_findings} findings (${d.critical} critical, ${d.moderate} moderate)</div>${bars}`;
 }
 async function loadRepos() {
@@ -139,5 +139,21 @@ async function scanContainer() {
 }
 </script>
 
+<div style="margin:12px 0;padding:12px;border:1px solid #ddd;border-radius:8px;">
+  <h3>Onboard organization</h3>
+  <input id="onboardorg" placeholder="org name" />
+  <select id="onboardtier"><option>community</option><option>team</option><option>enterprise</option></select>
+  <button onclick="onboard()">Create</button>
+  <div id="onboardresult"></div>
+</div>
+<script>
+async function onboard() {
+  const org = document.getElementById('onboardorg').value;
+  const tier = document.getElementById('onboardtier').value;
+  const r = await fetch('/api/onboard', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ org, tier }) });
+  const d = await r.json();
+  document.getElementById('onboardresult').textContent = JSON.stringify(d);
+}
+</script>
 </body>
 </html>
