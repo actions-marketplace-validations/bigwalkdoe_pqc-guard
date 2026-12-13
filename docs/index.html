@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>pqc-guard: Find and fix quantum-vulnerable cryptography before your next audit.</title>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230a0e14'/%3E%3Cpath d='M16 4 L26 8 V16 C26 22 21 27 16 29 C11 27 6 22 6 16 V8 Z' fill='none' stroke='%2358a6ff' stroke-width='2'/%3E%3Ctext x='16' y='20' text-anchor='middle' font-family='monospace' font-size='12' font-weight='700' fill='%2358a6ff'%3EP%3C/text%3E%3C/svg%3E">
-<meta name="description" content="pqc-guard scans multi-million-line codebases in milliseconds, generates audit-ready CycloneDX CBOMs, and gives your AI coding agents verified NIST FIPS 203/204 recipes.">
+<meta name="description" content="pqc-guard scans source trees with deterministic AST rules, generates CycloneDX CBOMs, and gives AI coding agents NIST migration guidance over MCP.">
 <style>
   :root { --bg:#0a0e14; --fg:#e6edf3; --muted:#8b949e; --accent:#58a6ff; --card:#161b22; --border:#30363d; --green:#3fb950; --yellow:#d29922; --red:#f85149; }
   * { box-sizing: border-box; }
@@ -95,22 +95,22 @@
   <div class="container">
     <div class="eyebrow">OPEN-SOURCE RUST CLI &amp; MCP SERVER FOR POST-QUANTUM MIGRATION</div>
     <h1>Find and fix quantum-vulnerable cryptography before your next audit.</h1>
-    <p class="sub">pqc-guard scans multi-million-line codebases in milliseconds, generates audit-ready CycloneDX CBOMs, and gives your AI coding agents verified NIST FIPS 203/204 recipes to refactor legacy RSA and ECC without breaking production.</p>
+    <p class="sub">pqc-guard scans source trees with deterministic AST rules, generates CycloneDX CBOMs, and gives your AI coding agents NIST migration guidance so you can plan legacy RSA and ECC remediation without guessing.</p>
     <a class="cta primary" href="https://github.com/bigwalkdoe/pqc-guard#install">cargo install pqc-guard</a>
     <a class="cta secondary" href="https://pqc-guard.fly.dev">Book an Enterprise Demo →</a>
-    <p class="trust"><span>Apache 2.0 Core</span> • <span>Zero-Telemetry Local Execution</span> • <span>FIPS 203 / 204 Playbooks</span> • <span>DORA/NIS2 Evidence Exports (Planned)</span></p>
+    <p class="trust"><span>Apache 2.0 Core</span> • <span>Zero-Telemetry Local Execution</span> • <span>NIST FIPS 203/204 Migration Guidance</span> • <span>DORA/NIS2 Mapping: Planned</span></p>
 
     <div class="terminal" style="max-width:960px;">
       <div class="dim">$ pqc-guard scan . --format table</div>
       <div class="dim">&nbsp;</div>
-      <div class="dim">Scanning 1,420 files in 68ms (Rust Tree-sitter Engine)...</div>
+      <div class="dim">Scanning source tree with the Rust Tree-sitter engine...</div>
       <div class="dim">&nbsp;</div>
       <div class="crit">CRITICAL  src/auth/jwt.go:42         RSA-2048 Signature   → Migrate to ML-DSA-65 (FIPS 204)</div>
       <div class="crit">CRITICAL  src/tls/handshake.rs:118   ECDH-P256 KeyEx      → Migrate to X25519MLKEM768 (Hybrid)</div>
       <div class="mod">MODERATE  src/crypto/hash.py:19      SHA-1 Digest         → Upgrade to SHA-384 / SHA-512</div>
       <div class="dim">&nbsp;</div>
       <div class="ok">✔ CycloneDX CBOM exported to ./cbom.json</div>
-      <div class="info">ℹ Run `pqc-guard mcp` to auto-remediate in Cursor, Claude Code, or Copilot.</div>
+      <div class="info">ℹ Run `pqc-guard mcp` to get migration recipes in Cursor, Claude Code, or Copilot.</div>
     </div>
   </div>
 </section>
@@ -118,14 +118,14 @@
 <section id="whatsnew">
   <div class="container">
     <h2>What's New in v0.6.0</h2>
-    <p style="text-align:center;max-width:760px;margin:0 auto 2rem;">The latest release ships secret scanning, multi-provider billing, and production-hardened dashboarding.</p>
+    <p style="text-align:center;max-width:760px;margin:0 auto 2rem;">The latest release ships secret scanning, fail-closed dashboard authentication, and signed Paystack billing, alongside experimental OIDC SSO.</p>
     <div class="grid">
-      <div class="card"><h3>Secret Scanning</h3><p>9 gitleaks-style rules for AWS keys, GitHub tokens, private keys, JWTs, and hardcoded passwords. Runs automatically during <code>scan</code>.</p></div>
-      <div class="card"><h3>Paystack + Stripe Billing</h3><p>Multi-provider payments with initialize, verify, and webhook handlers for both Stripe and Paystack.</p></div>
-      <div class="card"><h3>SSO / SAML Scaffolding</h3><p>OIDC login/callback and SAML metadata endpoints for enterprise identity providers.</p></div>
-      <div class="card"><h3>Always-On Dashboard</h3><p>Multi-tenant org scoping, drift tracking, trend charts, webhook alerts — now runs 24/7.</p></div>
+      <div class="card"><h3>Secret Scanning</h3><p>9 gitleaks-style rules for AWS keys, GitHub tokens, private keys, JWTs, and hardcoded passwords. Runs automatically during <code>scan</code> and redacts values in every export.</p></div>
+      <div class="card"><h3>Paystack + Stripe Billing</h3><p>Paystack initialize, verify and signed webhook handlers; Stripe checkout and tier lookup (no Stripe webhook yet).</p></div>
+      <div class="card"><h3>OIDC SSO (Experimental)</h3><p>OIDC login/callback with one-time state nonces. SAML is planned; it is not exposed until XML signature validation ships.</p></div>
+      <div class="card"><h3>Self-Hosted Dashboard (Experimental)</h3><p>Token-scoped tenant isolation, drift tracking, trend data, and optional webhook alerts. Authentication is required by default.</p></div>
       <div class="card"><h3>5 Source Languages + Auxiliary Scanners</h3><p>AST parsers for Go, Python, Rust, Java, C++; plus X.509 certs, lockfiles, and ELF/Mach-O/PE binaries.</p></div>
-      <div class="card"><h3>MCP Registry Listings</h3><p>Published to Smithery and Docker Hub. Install via <code>smithery install pqc-guard</code> or <code>docker run</code>.</p></div>
+      <div class="card"><h3>MCP Over Stdio</h3><p>Works with any stdio MCP client; the README has a copy-paste configuration. The included <code>Dockerfile.mcp</code> supports local container builds.</p></div>
     </div>
   </div>
 </section>
@@ -145,7 +145,7 @@
         <p>Asking an LLM to "upgrade this file to post-quantum encryption" often introduces deprecated parameters or drops backward compatibility.</p>
       </div>
     </div>
-    <p style="text-align:center;margin-top:2rem;"><strong>pqc-guard pairs deterministic AST analysis with guardrailed AI remediation: turning a six-month security mandate into routine pull requests.</strong></p>
+    <p style="text-align:center;margin-top:2rem;"><strong>pqc-guard pairs deterministic AST analysis with guardrailed migration guidance: turning a migration mandate into a reviewed change queue.</strong></p>
   </div>
 </section>
 
@@ -157,9 +157,9 @@
         <h3>For Developers &amp; Platform Engineers</h3>
         <p>Ship quantum-safe PRs in minutes, not quarters.</p>
         <ul>
-          <li><strong>Sub-Second Rust AST Engine</strong>: tree-sitter + parallel cores; scans massive monorepos in CI.</li>
-          <li><strong>Native MCP Server</strong> (<code>pqc-guard mcp</code>): plug into Claude Code, Cursor, Windsurf; verified NIST-compliant templates.</li>
-          <li><strong>Zero-Config Single Binary</strong>: no venvs, no JVM bloat, no outbound data. Homebrew, Cargo, or GitHub Action in 10s.</li>
+          <li><strong>Parallel Rust AST Engine</strong>: tree-sitter + bounded parallel workers; scans source trees in CI. See the reproducible benchmark methodology.</li>
+          <li><strong>Native MCP Server</strong> (<code>pqc-guard mcp</code>): plug into Claude Code, Cursor, or Windsurf for NIST-informed migration recipes (guidance, not a certification).</li>
+          <li><strong>Zero-Config Single Binary</strong>: no venvs, no JVM bloat, no outbound data. Cargo, release binary, or GitHub Action; Homebrew formula template included.</li>
         </ul>
       </div>
       <div class="card">
@@ -168,7 +168,7 @@
         <ul>
           <li><strong>Instant CycloneDX CBOMs</strong>: machine-readable crypto inventories across Go, Python, Rust, Java, C++.</li>
           <li><strong>Stop Cryptographic Drift in CI</strong>: block PRs introducing new RSA/ECC while burning down legacy debt.</li>
-          <li><strong>Auditor-Ready Governance</strong>: org-wide remediation progress, internal KMS wrappers, DORA/NIS2/FedRAMP evidence.</li>
+          <li><strong>Auditor-Ready Governance</strong>: org-scoped remediation views in the experimental dashboard; DORA/NIS2/FedRAMP evidence export is planned, not shipped.</li>
         </ul>
       </div>
     </div>
@@ -188,7 +188,7 @@
     </div>
     <div class="step">
       <div class="num">3</div>
-      <div><h3>Enforce: <code>pqc-guard ci --baseline</code></h3><p>Lock in your baseline CBOM. Every subsequent PR is checked in GitHub Actions or GitLab CI so legacy cryptography never creeps back in.</p></div>
+      <div><h3>Enforce: <code>pqc-guard ci --baseline</code></h3><p>Lock in your baseline CBOM. Every subsequent GitHub Actions run checks the diff so legacy cryptography never creeps back in. GitLab CI integration is planned.</p></div>
     </div>
   </div>
 </section>
@@ -200,8 +200,8 @@
       <thead><tr><th>Tier</th><th>Community (Free Forever)</th><th>Team ($49 / active dev / mo)</th><th>Enterprise (Custom Annual)</th></tr></thead>
       <tbody>
         <tr><td><strong>Best For</strong></td><td>Individual devs &amp; open-source repos</td><td>Growing orgs (10–100 devs)</td><td>Regulated FinTech, HealthTech &amp; Defense</td></tr>
-        <tr><td><strong>Core Capabilities</strong></td><td>Unlimited local CLI AST scans<br>Local MCP server &amp; NIST playbooks<br>Single-repo CycloneDX CBOM</td><td>Everything in Community<br>CI/CD baseline drift gate<br>Automated weekly PQC PR bot<br>Multi-repo dashboard (≤25 repos)</td><td>Everything in Team<br>Container, binary &amp; dependency scanning<br>DORA / NIS2 / NIST audit packs<br>Air-gapped / VPC self-hosted</td></tr>
-        <tr><td><strong>CTA</strong></td><td><a class="cta secondary" href="https://github.com/bigwalkdoe/pqc-guard#install">Get Started Free</a></td><td><a class="cta secondary" href="https://pqc-guard.fly.dev">Start 14-Day Trial</a></td><td><a class="cta primary" href="https://pqc-guard.fly.dev">Contact Security Sales</a></td></tr>
+        <tr><td><strong>Core Capabilities</strong></td><td>Unlimited local CLI AST scans<br>Local MCP server &amp; NIST migration guidance<br>Single-repo CycloneDX CBOM</td><td>Everything in Community<br>CI/CD baseline drift gate<br>Automated weekly PQC PR bot — planned<br>Multi-repo dashboard (≤25 repos) — experimental</td><td>Everything in Team<br>Binary &amp; dependency scanning (limited)<br>DORA / NIS2 / NIST audit packs — planned<br>Air-gapped / VPC self-hosted packaging</td></tr>
+        <tr><td><strong>CTA</strong></td><td><a class="cta secondary" href="https://github.com/bigwalkdoe/pqc-guard#install">Get Started Free</a></td><td><a class="cta secondary" href="https://pqc-guard.fly.dev">View Dashboard</a></td><td><a class="cta primary" href="https://pqc-guard.fly.dev">Contact Security Sales</a></td></tr>
       </tbody>
     </table>
   </div>
@@ -210,13 +210,13 @@
 <section id="contracts">
   <div class="container">
     <h2>Enterprise Contracts &amp; Compliance</h2>
-    <p style="text-align:center;max-width:760px;margin:0 auto 2rem;">Built for procurement, legal, and audit teams. Every engagement ships with contractual guarantees, auditor-ready evidence, and a named security contact.</p>
+    <p style="text-align:center;max-width:760px;margin:0 auto 2rem;">Enterprise contracting is planned. The items below describe intended scope; no MSA, DPA, SLA or certification is currently published or included with a purchase.</p>
     <div class="grid">
-      <div class="card"><h3>Master Service Agreement</h3><p>Standard MSA with SLA, data processing addendum, and security exhibit. Custom terms available for regulated industries.</p></div>
-      <div class="card"><h3>Compliance Evidence Pack</h3><p>One-click export: CycloneDX CBOM, SARIF, remediation timeline, and signed audit trail for NIST, FedRAMP, DORA, NIS2.</p></div>
-      <div class="card"><h3>Air-Gapped Deployment</h3><p>Runs entirely inside your VPC. Zero external telemetry. Mandatory for defense and banking buyers.</p></div>
-      <div class="card"><h3>SSO / SAML / RBAC</h3><p>Enterprise access controls with role-based permissions and audit logging.</p></div>
-      <div class="card"><h3>Security Questionnaire</h3><p>Pre-filled SIG and CAIQ responses. SOC 2 / ISO 27001 status available on request (not yet certified).</p></div>
+      <div class="card"><h3>Master Service Agreement</h3><p>Planned. MSA, SLA and data processing addendum templates are not yet shipped.</p></div>
+      <div class="card"><h3>Compliance Evidence Pack</h3><p>Planned. CycloneDX CBOM and SARIF export exist today; remediation timelines, signed audit trails and NIST/FedRAMP/DORA/NIS2 packages are not implemented.</p></div>
+      <div class="card"><h3>Air-Gapped Deployment</h3><p>Self-hosted packaging with vendored dependencies is implemented. Zero external telemetry; deployment support terms are planned.</p></div>
+      <div class="card"><h3>SSO / RBAC</h3><p>OIDC SSO is experimental; SAML and role-based access control are planned.</p></div>
+      <div class="card"><h3>Security Questionnaire</h3><p>Planned. SIG/CAIQ response templates are not published. pqc-guard is not SOC 2 or ISO 27001 certified.</p></div>
       <div class="card"><h3>Named Security Contact</h3><p>Planned for Enterprise contracts — a dedicated security engineer and response targets to be defined per agreement.</p></div>
     </div>
     <p style="text-align:center;margin-top:2rem;color:var(--muted);font-size:.9rem;">Ready to talk contracts? <a href="https://pqc-guard.fly.dev" style="color:var(--accent);">Schedule a CISO briefing</a> or email security@pqc-guard.dev.</p>
@@ -226,7 +226,7 @@
 <section class="cta-banner">
   <div class="container">
     <h2>Eliminate cryptographic blind spots today.</h2>
-    <p>Scan your first repository in under 60 seconds with our open-source CLI, or schedule a 20-minute architecture review for your organization.</p>
+    <p>Scan your first repository locally with the open-source CLI, or review the architecture and evidence register before a pilot.</p>
     <a class="cta primary" href="https://github.com/bigwalkdoe/pqc-guard#install">Install Open-Source CLI</a>
     <a class="cta secondary" href="https://pqc-guard.fly.dev">Schedule CISO Briefing</a>
   </div>
@@ -242,5 +242,3 @@
 </footer>
 </body>
 </html>
-EOF
-echo done

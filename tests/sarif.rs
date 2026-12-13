@@ -7,6 +7,7 @@ fn report(path: &str, risk: QuantumRisk) -> ScanReport {
         root: "/repo".into(),
         files_scanned: 1,
         files_skipped: 0,
+        partial: false,
         findings: vec![CryptoFinding {
             id: "i".into(),
             fingerprint: "fp-1".into(),
@@ -62,4 +63,29 @@ fn declares_every_rule_once() {
     ids.sort();
     ids.dedup();
     assert_eq!(ids.len(), 12);
+}
+
+#[test]
+fn partial_coverage_marks_execution_unsuccessful_with_notifications() {
+    let mut r = report("a.go", QuantumRisk::Critical);
+    r.partial = true;
+    r.files_skipped = 1;
+    r.warnings = vec!["a.go: skipped (too large)".into()];
+    let s = to_sarif(&r, "0.6.0");
+    let invocation = &s["runs"][0]["invocations"][0];
+    assert_eq!(invocation["executionSuccessful"], false);
+    assert_eq!(invocation["properties"]["partial"], true);
+    assert_eq!(
+        invocation["toolExecutionNotifications"][0]["message"]["text"],
+        "a.go: skipped (too large)"
+    );
+}
+
+#[test]
+fn empty_scan_produces_valid_empty_results() {
+    let mut r = report("a.go", QuantumRisk::Critical);
+    r.findings.clear();
+    let s = to_sarif(&r, "0.6.0");
+    assert_eq!(s["runs"][0]["results"].as_array().unwrap().len(), 0);
+    assert_eq!(s["runs"][0]["invocations"][0]["executionSuccessful"], true);
 }

@@ -4,6 +4,8 @@ use pqc_guard::mcp::tools::{
 
 #[test]
 fn scan_tool_returns_json_and_rejects_bad_severity() {
+    let root = std::env::current_dir().unwrap();
+    unsafe { std::env::set_var("PQC_GUARD_WORKSPACE_ROOTS", root.display().to_string()) };
     let req = ScanRepoRequest {
         path: "tests/fixtures/go".into(),
         severity: None,

@@ -1,31 +1,45 @@
 # pqc-guard Capability Matrix
 
 Status key: **Implemented** (code + tests), **Limited** (partial coverage),
-**Experimental** (scaffolding), **Planned** (not yet), **Externally certified** (third-party).
+**Experimental** (scaffolding), **Planned** (not yet), **Externally certified** (third-party
+certificate or attestation available).
+
+Every row links to the code, test or CI job that supports the claim. See
+`docs/claim-evidence-register.md` for the public-copy inventory and the wording used on the
+website and README.
 
 | Claim | Status | Evidence |
 |---|---|---|
-| AST scanning (Go, Python, Rust, Java, C++) | Implemented | `src/scanner/engine.rs`, `tests/{go,python,rust,java,cpp}_rules.rs` |
-| Detection precision/recall corpus | Implemented | `tests/corpus.rs` (labelled ground truth, TP/FP/TN/FN) |
-| Secret scanning (9 rules, redacted) | Implemented | `src/scanner/secrets.rs`, `tests/` |
-| CycloneDX 1.6 CBOM export | Implemented | `src/cbom/`, `tests/cbom.rs`, CI schema validation |
-| SARIF 2.1.0 export | Implemented | `src/cbom/sarif.rs`, `tests/sarif.rs`, CI schema validation |
+| AST scanning for Go, Python, Rust, Java, C++ (5 source languages) | Implemented | `src/scanner/engine.rs`, `tests/{go,python,rust,java,cpp}_rules.rs` |
+| Labelled precision/recall corpus | Implemented | `tests/corpus.rs` (per-rule TP/FP/TN/FN; corpus v1, scanner version in output) |
+| Secret scanning (9 rules, redacted) | Implemented | `src/scanner/secrets.rs`, `tests/secret_leakage.rs` |
+| CycloneDX 1.6 CBOM export | Implemented | `src/cbom/cyclonedx.rs`, `tests/cbom.rs`, pinned schema + independent consumer in CI |
+| SARIF 2.1.0 export | Implemented | `src/cbom/sarif.rs`, `tests/sarif.rs`, pinned schema + independent consumer in CI |
+| Partial-coverage reporting | Implemented | `ScanReport.partial`, warnings in CBOM/SARIF, `tests/walker.rs` |
 | Baseline diff / CI gate | Implemented | `src/baseline.rs`, `tests/baseline.rs` |
-| MCP server (stdio) | Implemented | `src/mcp/` |
-| TLS endpoint scan | Limited | `src/scanner/tls_endpoint.rs`, `docs/tls-coverage.md` |
-| Dashboard (multi-tenant) | Implemented | `src/dashboard/`, `tests/dashboard.rs` |
-| Dashboard auth (fail-closed) | Implemented | `src/dashboard/api.rs` auth tests |
-| Per-tenant token identity | Implemented | `PQC_DASHBOARD_TENANTS`, `src/dashboard/api.rs` |
-| SSO/SAML | Experimental | `src/dashboard/sso.rs` (OIDC exchange + SAML ACS) |
-| Stripe billing | Implemented | `src/dashboard/billing.rs` |
-| Paystack billing | Implemented | `src/dashboard/paystack.rs` |
-| Air-gapped packaging | Implemented | `Dockerfile.airgap`, `vendor/`, `scripts/airgap-bundle.sh` |
-| Release provenance verification | Limited | `docs/release-verification.md` (manual today) |
+| MCP server (stdio, explicit workspace roots) | Implemented | `src/mcp/`, workspace-root boundary tests in `src/mcp/tools.rs` |
+| Bounded scanning (files, bytes, runtime, binary cap) | Implemented | `ScanLimits`, `src/scanner/binary.rs`, `tests/walker.rs` |
+| X.509 certificate and dependency-lockfile scanning | Limited | `src/scanner/certs.rs`, `src/scanner/deps.rs`; heuristic, not full SBOM resolution |
+| ELF/Mach-O/PE binary marker scanning | Limited | `src/scanner/binary.rs`; marker strings only, no disassembly |
+| TLS endpoint probe (version, cipher, negotiated group) | Limited | `src/scanner/tls_endpoint.rs`, `docs/tls-coverage.md`; reports indeterminate when the group is absent |
+| Dashboard authentication (fail-closed) | Implemented | `src/dashboard/api.rs`, `src/dashboard/config.rs`, `tests/dashboard.rs` |
+| Per-tenant token isolation | Implemented | `PQC_DASHBOARD_TENANTS`, route-by-route tests in `src/dashboard/api.rs` |
+| Multi-tenant dashboard UI | Experimental | `src/dashboard/ui.rs`; token-scoped, no RBAC or hosted SLA |
+| OIDC SSO | Experimental | `src/dashboard/sso.rs`; state nonce issue/consume/expiry tests |
+| SAML SSO | Planned | removed from the router until XML signature validation is implemented |
+| Stripe checkout and tier lookup | Limited | `src/dashboard/billing.rs`; no Stripe webhook, tier changes are admin-driven |
+| Paystack initialize/verify/signed webhook | Implemented | `src/dashboard/paystack.rs`, signature/amount/tenant tests |
+| Drift alerts and audit log | Implemented | `src/dashboard/api.rs`; optional webhook URL and append-only audit file |
+| Air-gapped vendor packaging | Implemented | `Dockerfile.airgap`, `vendor/`, `scripts/airgap-bundle.sh` |
+| Release provenance verification | Implemented | `release.yml` attest + identity-checked verify gate, `scripts/verify-release.py`, `docs/release-verification.md` |
+| Artifact-bound SPDX SBOM | Implemented | `scripts/bind-sbom.py`, `scripts/test_release_verification.py` |
+| Version consistency | Implemented | `scripts/check-version-consistency.sh` in CI |
 | Automated PR remediation bot | Planned | not implemented |
 | Compliance export (NIST/FedRAMP/DORA/NIS2) | Planned | not implemented |
-| SOC 2 / ISO 27001 certification | Externally certified | on request; not claimed as current |
+| SOC 2 / ISO 27001 certification | Not certified | no audit report; not claimed |
 | 4-hour critical SLA | Planned | not contractually offered |
 | MSA / DPA | Planned | legal templates not shipped |
 
-See also `docs/landing-page.md` and `docs/production-checklist.md`. Claims in the website,
-README and this matrix must be reviewed together each release.
+See also `docs/claim-evidence-register.md`, `docs/landing-page.md` and
+`docs/production-checklist.md`. Website, README and this matrix are reviewed together in CI
+through `scripts/check-version-consistency.sh` and the release checklist.

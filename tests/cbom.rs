@@ -27,6 +27,7 @@ fn report(findings: Vec<CryptoFinding>) -> ScanReport {
         root: "/repo".into(),
         files_scanned: 1,
         files_skipped: 0,
+        partial: false,
         findings,
         warnings: vec![],
         counts: Counts::default(),
@@ -68,4 +69,48 @@ fn serial_number_is_stable_for_same_findings() {
     );
     assert_eq!(a["serialNumber"], b["serialNumber"]);
     assert_eq!(a["metadata"]["timestamp"], "2026-01-01T00:00:00Z");
+}
+
+#[test]
+fn distinct_primitives_are_not_collapsed_and_empty_scans_are_valid() {
+    let bom = to_cbom(
+        &report(vec![
+            finding("RSA-2048", QuantumRisk::Critical, 1),
+            finding("RSA-4096", QuantumRisk::Critical, 2),
+            finding("ECDSA", QuantumRisk::Critical, 3),
+        ]),
+        Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap(),
+    );
+    let comps = bom["components"].as_array().unwrap();
+    assert_eq!(comps.len(), 3);
+    let refs: std::collections::BTreeSet<_> = comps
+        .iter()
+        .map(|c| c["bom-ref"].as_str().unwrap())
+        .collect();
+    assert_eq!(refs.len(), 3);
+
+    let empty = to_cbom(
+        &report(vec![]),
+        Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap(),
+    );
+    assert_eq!(empty["components"].as_array().unwrap().len(), 0);
+}
+
+#[test]
+fn partial_coverage_is_explicit_in_bom_metadata() {
+    let mut r = report(vec![finding("RSA-2048", QuantumRisk::Critical, 1)]);
+    r.partial = true;
+    r.files_skipped = 2;
+    r.warnings = vec!["a.go: skipped (too large)".into()];
+    let bom = to_cbom(&r, Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap());
+    let props = bom["metadata"]["properties"].as_array().unwrap();
+    let get = |name: &str| {
+        props.iter().find(|p| p["name"] == name).unwrap()["value"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    assert_eq!(get("pqc-guard:partial"), "true");
+    assert_eq!(get("pqc-guard:filesSkipped"), "2");
+    assert!(get("pqc-guard:warnings").contains("too large"));
 }

@@ -10,7 +10,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 
 use crate::playbook::lookup;
-use crate::scanner::{filter_critical, scan_directory};
+use crate::scanner::filter_critical;
 
 /// Request for the `scan_codebase` tool.
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
@@ -33,31 +33,48 @@ pub struct GetRemediationRecipeRequest {
 }
 
 /// Scan a directory and return the report as JSON.
-/// Resolve the set of authorized workspace roots. Defaults to the current working directory.
-fn authorized_roots() -> Vec<std::path::PathBuf> {
-    if let Ok(val) = std::env::var("PQC_GUARD_WORKSPACE_ROOTS") {
-        val.split(',')
-            .map(|s| s.trim())
-            .filter(|s| !s.is_empty())
-            .map(std::path::PathBuf::from)
-            .collect()
-    } else {
-        vec![std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."))]
+///
+/// MCP servers must be configured with explicit, canonical workspace roots. Falling back to the
+/// process working directory would silently authorize an unbounded filesystem tree.
+fn parse_roots(value: Option<&str>) -> Result<Vec<std::path::PathBuf>, String> {
+    let value = value.ok_or_else(|| {
+        "PQC_GUARD_WORKSPACE_ROOTS is not set; refusing to scan without an explicit workspace root"
+            .to_string()
+    })?;
+    let mut roots = Vec::new();
+    for raw in value.split(',') {
+        let raw = raw.trim();
+        if raw.is_empty() {
+            continue;
+        }
+        let canonical = std::path::PathBuf::from(raw)
+            .canonicalize()
+            .map_err(|error| format!("invalid workspace root `{raw}`: {error}"))?;
+        roots.push(canonical);
     }
+    if roots.is_empty() {
+        return Err("PQC_GUARD_WORKSPACE_ROOTS contains no usable paths".to_string());
+    }
+    Ok(roots)
 }
 
-/// Canonicalize and validate that `requested` stays within an authorized root.
-fn authorize_path(requested: &str) -> Result<std::path::PathBuf, String> {
-    let requested_path = Path::new(requested);
-    let canonical = requested_path
+fn authorized_roots() -> Result<Vec<std::path::PathBuf>, String> {
+    parse_roots(std::env::var("PQC_GUARD_WORKSPACE_ROOTS").ok().as_deref())
+}
+
+/// Canonicalize and validate that `requested` stays within one of the supplied roots.
+fn authorize_path_with_roots(
+    requested: &str,
+    roots: &[std::path::PathBuf],
+) -> Result<std::path::PathBuf, String> {
+    let canonical = Path::new(requested)
         .canonicalize()
         .map_err(|e| format!("invalid path `{requested}`: {e}"))?;
-    for root in authorized_roots() {
-        if let Ok(root_canonical) = root.canonicalize() {
-            if canonical.starts_with(&root_canonical) {
-                return Ok(canonical);
-            }
-        }
+    if roots
+        .iter()
+        .any(|root| canonical == *root || canonical.starts_with(root))
+    {
+        return Ok(canonical);
     }
     Err(format!(
         "path `{requested}` is outside authorized workspace roots"
@@ -65,6 +82,16 @@ fn authorize_path(requested: &str) -> Result<std::path::PathBuf, String> {
 }
 
 pub fn scan_codebase_impl(req: &ScanRepoRequest) -> Result<String, String> {
+    let roots = authorized_roots()?;
+    scan_codebase_with_roots(req, &roots)
+}
+
+/// Scan using an explicit root allow-list. The path is canonicalized before the walker runs and
+/// the walker never follows symlinks, so a nested symlink cannot escape the approved tree.
+pub(crate) fn scan_codebase_with_roots(
+    req: &ScanRepoRequest,
+    roots: &[std::path::PathBuf],
+) -> Result<String, String> {
     let severity = req
         .severity
         .as_deref()
@@ -75,24 +102,16 @@ pub fn scan_codebase_impl(req: &ScanRepoRequest) -> Result<String, String> {
             "invalid severity `{severity}`; expected `all` or `critical`"
         ));
     }
-    let path = authorize_path(&req.path)?;
-    let report = scan_directory(&path).map_err(|error| error.to_string())?;
+    let path = authorize_path_with_roots(&req.path, roots)?;
+    let limits = crate::scanner::ScanLimits::from_env();
+    let report = crate::scanner::scan_directory_with_limits(&path, limits)
+        .map_err(|error| error.to_string())?;
     let report = if severity == "critical" {
         filter_critical(&report)
     } else {
         report
     };
-    // Resource budget: bound result size so a hostile workspace cannot exhaust the client.
-    let max_files: usize = std::env::var("PQC_GUARD_MCP_MAX_FILES")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(10_000);
-    if report.files_scanned > max_files {
-        return Err(format!(
-            "scan exceeded file budget ({} > {max_files}); narrow the path or raise PQC_GUARD_MCP_MAX_FILES",
-            report.files_scanned
-        ));
-    }
+    // Output budgets are enforced after serialization because JSON size depends on findings.
     let out = serde_json::to_string_pretty(&report).map_err(|error| error.to_string())?;
     let max_bytes: usize = std::env::var("PQC_GUARD_MCP_MAX_OUTPUT_BYTES")
         .ok()
@@ -190,42 +209,99 @@ pub async fn run_mcp() -> anyhow::Result<()> {
 #[cfg(test)]
 mod boundary_tests {
     use super::*;
+    use std::fs;
+
+    fn roots(path: &Path) -> Vec<std::path::PathBuf> {
+        vec![path.canonicalize().unwrap()]
+    }
+
+    fn req(path: &Path) -> ScanRepoRequest {
+        ScanRepoRequest {
+            path: path.display().to_string(),
+            severity: None,
+        }
+    }
+
+    #[test]
+    fn missing_workspace_roots_are_rejected() {
+        let err = parse_roots(None).unwrap_err();
+        assert!(
+            err.contains("PQC_GUARD_WORKSPACE_ROOTS is not set"),
+            "{err}"
+        );
+        let err = parse_roots(Some("  ,  ")).unwrap_err();
+        assert!(err.contains("no usable paths"), "{err}");
+    }
 
     #[test]
     fn absolute_path_outside_workspace_is_rejected() {
-        let outside = std::env::temp_dir().join("pqc-guard-outside-test");
-        let _ = std::fs::create_dir_all(&outside);
-        let req = ScanRepoRequest {
-            path: outside.display().to_string(),
-            severity: None,
-        };
-        let err = scan_codebase_impl(&req).unwrap_err();
+        let root = std::env::temp_dir().join(format!("pqc-guard-root-{}", std::process::id()));
+        let outside =
+            std::env::temp_dir().join(format!("pqc-guard-outside-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        let allowed = roots(&root);
+        let err = authorize_path_with_roots(&outside.display().to_string(), &allowed).unwrap_err();
         assert!(err.contains("outside authorized workspace roots"), "{err}");
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&outside);
     }
 
     #[test]
     fn traversal_escape_is_rejected() {
-        let req = ScanRepoRequest {
-            path: "../".into(),
-            severity: None,
-        };
-        assert!(scan_codebase_impl(&req).is_err());
+        let root = std::env::temp_dir().join(format!("pqc-guard-trav-{}", std::process::id()));
+        fs::create_dir_all(root.join("inner")).unwrap();
+        fs::write(root.join("inner/a.go"), "package a\n").unwrap();
+        let allowed = roots(&root);
+        let escape = root.join("inner/../../../");
+        let err = authorize_path_with_roots(&escape.display().to_string(), &allowed).unwrap_err();
+        assert!(err.contains("outside authorized workspace roots"), "{err}");
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[cfg(unix)]
     #[test]
     fn symlink_escape_is_rejected() {
-        let outside = std::env::temp_dir().join("pqc-guard-symlink-target");
-        let _ = std::fs::create_dir_all(&outside);
-        let link = std::path::Path::new("tests/fixtures/escape-link");
-        let _ = std::fs::remove_file(link);
-        std::os::unix::fs::symlink(&outside, link).unwrap();
-        let req = ScanRepoRequest {
-            path: link.display().to_string(),
-            severity: None,
-        };
-        let result = scan_codebase_impl(&req);
-        let _ = std::fs::remove_file(link);
-        assert!(result.is_err());
+        let root = std::env::temp_dir().join(format!("pqc-guard-symroot-{}", std::process::id()));
+        let outside =
+            std::env::temp_dir().join(format!("pqc-guard-symtarget-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        let link = root.join("escape-link");
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        let allowed = roots(&root);
+        let err = authorize_path_with_roots(&link.display().to_string(), &allowed).unwrap_err();
+        assert!(err.contains("outside authorized workspace roots"), "{err}");
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&outside);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn nested_symlink_is_not_followed_during_scan() {
+        let root = std::env::temp_dir().join(format!("pqc-guard-nested-{}", std::process::id()));
+        let outside =
+            std::env::temp_dir().join(format!("pqc-guard-nested-out-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(
+            outside.join("vulnerable.go"),
+            "package p\nfunc f(){ rsa.GenerateKey(nil, 2048) }\n",
+        )
+        .unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("linked")).unwrap();
+        let allowed = roots(&root);
+        let out = scan_codebase_with_roots(&req(&root), &allowed).unwrap();
+        let report: crate::scanner::ScanReport = serde_json::from_str(&out).unwrap();
+        assert!(
+            report
+                .findings
+                .iter()
+                .all(|f| !f.file_path.contains("vulnerable")),
+            "{:?}",
+            report.findings
+        );
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&outside);
     }
 }

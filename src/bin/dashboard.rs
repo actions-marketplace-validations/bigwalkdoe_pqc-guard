@@ -1,5 +1,3 @@
-use std::net::SocketAddr;
-
 use clap::Parser;
 use pqc_guard::dashboard::{self, AppState, Storage};
 
@@ -10,7 +8,7 @@ use pqc_guard::dashboard::{self, AppState, Storage};
     about = "Org-wide pqc-guard drift dashboard"
 )]
 struct Cli {
-    #[arg(long, default_value = "0.0.0.0:8080")]
+    #[arg(long, default_value = "127.0.0.1:8080")]
     bind: String,
     #[arg(long, default_value = "./pqc-guard.db")]
     db: String,
@@ -28,32 +26,41 @@ struct Cli {
 async fn main() {
     let cli = Cli::parse();
     let storage = Storage::open(&cli.db).expect("failed to open database");
-    let token = cli.token.or_else(|| {
-        cli.token_file
-            .as_ref()
-            .and_then(|p| std::fs::read_to_string(p).ok())
-            .map(|s| s.trim().to_string())
-    });
-    let addr: SocketAddr = cli.bind.parse().expect("invalid bind address");
-    if !addr.ip().is_loopback() && token.is_none() {
-        eprintln!(
-            "WARN: starting on a non-loopback address without PQC_DASHBOARD_TOKEN; dashboard is unauthenticated."
-        );
-    }
-    let auth_required = !addr.ip().is_loopback() || token.is_some();
+    let token = cli
+        .token
+        .or_else(|| {
+            cli.token_file
+                .as_ref()
+                .and_then(|p| std::fs::read_to_string(p).ok())
+                .map(|s| s.trim().to_string())
+        })
+        .filter(|t| !t.is_empty());
     let mut tenants = std::collections::HashMap::new();
     if let Ok(map) = std::env::var("PQC_DASHBOARD_TENANTS") {
         for pair in map.split(',') {
             if let Some((tok, org)) = pair.split_once('=') {
-                tenants.insert(tok.trim().to_string(), org.trim().to_string());
+                let (tok, org) = (tok.trim(), org.trim());
+                if !tok.is_empty() && !org.is_empty() {
+                    tenants.insert(tok.to_string(), org.to_string());
+                }
             }
         }
     }
+    let addr = match dashboard::config::startup_bind(&cli.bind, token.as_deref(), tenants.len()) {
+        Ok(addr) => addr,
+        Err(message) => {
+            eprintln!("ERROR: {message}");
+            std::process::exit(1);
+        }
+    };
+    let auth_required = !addr.ip().is_loopback() || token.is_some() || !tenants.is_empty();
     let state = AppState {
         storage: std::sync::Arc::new(storage),
         token,
         auth_required,
         tenants: std::sync::Arc::new(tenants),
+        secure_cookies: !addr.ip().is_loopback(),
+        sso_states: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
         webhook_url: cli.webhook_url,
         audit_log: cli.audit_log.clone(),
         rate: std::sync::Arc::new(std::sync::Mutex::new((0, std::time::Instant::now()))),

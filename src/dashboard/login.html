@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>pqc-guard dashboard login</title>
+<style>
+  body { font-family: system-ui, sans-serif; background:#0b1020; color:#e6edf7; display:grid; place-items:center; min-height:100vh; margin:0; }
+  form { background:#151c30; padding:2rem; border-radius:12px; width:min(90vw, 360px); border:1px solid #2a3555; }
+  h1 { font-size:1.1rem; margin:0 0 1rem; }
+  label { display:block; font-size:.85rem; margin-bottom:.35rem; color:#9fb0d0; }
+  input { width:100%; box-sizing:border-box; padding:.65rem; border-radius:8px; border:1px solid #334066; background:#0b1020; color:#e6edf7; }
+  button { width:100%; margin-top:1rem; padding:.7rem; border:0; border-radius:8px; background:#4f7cff; color:#fff; font-weight:600; cursor:pointer; }
+  p { color:#9fb0d0; font-size:.8rem; margin-top:1rem; }
+</style>
+</head>
+<body>
+<form method="post" action="/login">
+  <h1>pqc-guard dashboard</h1>
+  <label for="token">Dashboard token</label>
+  <input id="token" name="token" type="password" autocomplete="current-password" required autofocus>
+  <button type="submit">Sign in</button>
+  <p>Loopback development does not require a token. Network deployments must set <code>PQC_DASHBOARD_TOKEN</code> or <code>PQC_DASHBOARD_TENANTS</code>.</p>
+</form>
+</body>
+</html>

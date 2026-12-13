@@ -82,43 +82,86 @@ impl Storage {
     }
 
     fn init(&self) -> Result<(), StorageError> {
-        let conn = self.conn.lock().unwrap();
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+
+        fn table_sql(
+            tx: &rusqlite::Transaction<'_>,
+            table: &str,
+        ) -> Result<Option<String>, StorageError> {
+            Ok(tx
+                .query_row(
+                    "SELECT sql FROM sqlite_master WHERE type='table' AND name=?1",
+                    params![table],
+                    |r| r.get(0),
+                )
+                .ok())
+        }
+
+        fn has_column(
+            tx: &rusqlite::Transaction<'_>,
+            table: &str,
+            column: &str,
+        ) -> Result<bool, StorageError> {
+            let mut stmt = tx.prepare(&format!("PRAGMA table_info({table})"))?;
+            let mut rows = stmt.query([])?;
+            while let Some(row) = rows.next()? {
+                let name: String = row.get(1)?;
+                if name == column {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        }
+
         // Migrate legacy repos table (PK on name) to composite (org, name).
-        let repos_sql: Option<String> = conn
-            .query_row(
-                "SELECT sql FROM sqlite_master WHERE type='table' AND name='repos'",
-                [],
-                |r| r.get(0),
-            )
-            .ok();
-        if let Some(sql) = repos_sql {
-            if !sql.contains("PRIMARY KEY(org, name)") && !sql.contains("PRIMARY KEY (org, name)") {
-                let _ = conn.execute_batch(
+        if let Some(sql) = table_sql(&tx, "repos")? {
+            let normalized = sql.to_ascii_lowercase().replace([' ', '\n', '\t'], "");
+            if !normalized.contains("primarykey(org,name)") {
+                let has_org = has_column(&tx, "repos", "org")?;
+                let select = if has_org {
+                    "SELECT org, name FROM repos"
+                } else {
+                    "SELECT 'default', name FROM repos"
+                };
+                tx.execute_batch(&format!(
                     "CREATE TABLE repos_new (org TEXT NOT NULL DEFAULT 'default', name TEXT NOT NULL, PRIMARY KEY(org, name));
-                     INSERT OR IGNORE INTO repos_new(org, name) SELECT org, name FROM repos;
+                     INSERT OR IGNORE INTO repos_new(org, name) {select};
                      DROP TABLE repos;
-                     ALTER TABLE repos_new RENAME TO repos;",
-                );
+                     ALTER TABLE repos_new RENAME TO repos;"
+                ))?;
             }
         }
-        // Migrate legacy reports table to include org column.
-        let reports_sql: Option<String> = conn
-            .query_row(
-                "SELECT sql FROM sqlite_master WHERE type='table' AND name='reports'",
-                [],
-                |r| r.get(0),
-            )
-            .ok();
-        if let Some(sql) = reports_sql {
-            if !sql.contains("org TEXT") {
-                let _ = conn.execute(
-                    "ALTER TABLE reports ADD COLUMN org TEXT NOT NULL DEFAULT 'default'",
-                    [],
-                );
+
+        // Rebuild legacy reports tables so the uniqueness constraint is tenant scoped and every
+        // row has an explicit org. This is transactional: a failure leaves the old table intact.
+        if let Some(sql) = table_sql(&tx, "reports")? {
+            let normalized = sql.to_ascii_lowercase().replace([' ', '\n', '\t'], "");
+            let has_org = has_column(&tx, "reports", "org")?;
+            let unique_scoped = normalized.contains("unique(org,repo,commit_sha)");
+            if !has_org || !unique_scoped {
+                let select_org = if has_org { "org" } else { "'default'" };
+                tx.execute_batch(&format!(
+                    "CREATE TABLE reports_new (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        org TEXT NOT NULL DEFAULT 'default',
+                        repo TEXT NOT NULL,
+                        commit_sha TEXT NOT NULL,
+                        branch TEXT,
+                        scanned_at TEXT NOT NULL,
+                        report_json TEXT NOT NULL,
+                        UNIQUE(org, repo, commit_sha)
+                     );
+                     INSERT OR IGNORE INTO reports_new(org, repo, commit_sha, branch, scanned_at, report_json)
+                        SELECT {select_org}, repo, commit_sha, branch, scanned_at, report_json FROM reports;
+                     DROP TABLE reports;
+                     ALTER TABLE reports_new RENAME TO reports;"
+                ))?;
             }
         }
-        conn.execute_batch(
-            "CREATE TABLE IF NOT EXISTS orgs (name TEXT PRIMARY KEY, created_at TEXT NOT NULL, tier TEXT NOT NULL DEFAULT 'community');
+
+        tx.execute_batch(
+            "CREATE TABLE IF NOT EXISTS orgs (name TEXT PRIMARY KEY, created_at TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS repos (org TEXT NOT NULL DEFAULT 'default', name TEXT NOT NULL, PRIMARY KEY(org, name));
              CREATE TABLE IF NOT EXISTS reports (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -129,20 +172,28 @@ impl Storage {
                 scanned_at TEXT NOT NULL,
                 report_json TEXT NOT NULL,
                 UNIQUE(org, repo, commit_sha)
+             );
+             CREATE TABLE IF NOT EXISTS sso_configs (
+                org TEXT PRIMARY KEY,
+                provider TEXT NOT NULL,
+                issuer TEXT NOT NULL,
+                client_id TEXT NOT NULL,
+                client_secret TEXT NOT NULL,
+                redirect_uri TEXT NOT NULL,
+                scopes TEXT NOT NULL
              );",
         )?;
-        let _ = conn.execute(
-            "ALTER TABLE repos ADD COLUMN org TEXT NOT NULL DEFAULT 'default'",
-            [],
-        );
-        conn.execute(
+        if !has_column(&tx, "orgs", "tier")? {
+            tx.execute(
+                "ALTER TABLE orgs ADD COLUMN tier TEXT NOT NULL DEFAULT 'community'",
+                [],
+            )?;
+        }
+        tx.execute(
             "INSERT OR IGNORE INTO orgs(name, created_at) VALUES ('default', ?1)",
             params![chrono::Utc::now().to_rfc3339()],
         )?;
-        let _ = conn.execute(
-            "ALTER TABLE orgs ADD COLUMN tier TEXT NOT NULL DEFAULT 'community'",
-            [],
-        );
+        tx.commit()?;
         Ok(())
     }
 
@@ -166,30 +217,30 @@ impl Storage {
             params![org, repo],
         )?;
         conn.execute(
-            "INSERT OR REPLACE INTO reports(org, repo, commit_sha, branch, scanned_at, report_json) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            "INSERT INTO reports(org, repo, commit_sha, branch, scanned_at, report_json)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT(org, repo, commit_sha) DO UPDATE SET
+                branch = excluded.branch,
+                scanned_at = excluded.scanned_at,
+                report_json = excluded.report_json",
             params![org, repo, commit, branch, now, json],
         )?;
         Ok(conn.last_insert_rowid())
     }
 
-    pub fn list_repos(&self, org: Option<&str>) -> Result<Vec<RepoSummary>, StorageError> {
+    /// List repositories for exactly one organization. The nested report lookups are scoped by
+    /// the repository's org so same-named repositories in other tenants cannot leak metadata.
+    pub fn list_repos(&self, org: &str) -> Result<Vec<RepoSummary>, StorageError> {
         let conn = self.conn.lock().unwrap();
-        let sql = if org.is_some() {
+        let mut stmt = conn.prepare(
             "SELECT r.name, r.org,
-                    (SELECT commit_sha FROM reports WHERE repo = r.name ORDER BY id DESC LIMIT 1),
-                    (SELECT report_json FROM reports WHERE repo = r.name ORDER BY id DESC LIMIT 1),
-                    (SELECT COUNT(*) FROM reports WHERE repo = r.name)
-             FROM repos r WHERE r.org = ?1 ORDER BY r.name"
-        } else {
-            "SELECT r.name, r.org,
-                    (SELECT commit_sha FROM reports WHERE repo = r.name ORDER BY id DESC LIMIT 1),
-                    (SELECT report_json FROM reports WHERE repo = r.name ORDER BY id DESC LIMIT 1),
-                    (SELECT COUNT(*) FROM reports WHERE repo = r.name)
-             FROM repos r ORDER BY r.name"
-        };
-        let mut stmt = conn.prepare(sql)?;
-        let rows: Vec<RepoRow> = if let Some(o) = org {
-            stmt.query_map(params![o], |row| {
+                    (SELECT commit_sha FROM reports WHERE repo = r.name AND org = r.org ORDER BY id DESC LIMIT 1),
+                    (SELECT report_json FROM reports WHERE repo = r.name AND org = r.org ORDER BY id DESC LIMIT 1),
+                    (SELECT COUNT(*) FROM reports WHERE repo = r.name AND org = r.org)
+             FROM repos r WHERE r.org = ?1 ORDER BY r.name",
+        )?;
+        let rows: Vec<RepoRow> = stmt
+            .query_map(params![org], |row| {
                 Ok((
                     row.get(0)?,
                     row.get(1)?,
@@ -198,19 +249,7 @@ impl Storage {
                     row.get(4)?,
                 ))
             })?
-            .collect::<Result<Vec<_>, _>>()?
-        } else {
-            stmt.query_map([], |row| {
-                Ok((
-                    row.get(0)?,
-                    row.get(1)?,
-                    row.get(2)?,
-                    row.get(3)?,
-                    row.get(4)?,
-                ))
-            })?
-            .collect::<Result<Vec<_>, _>>()?
-        };
+            .collect::<Result<Vec<_>, _>>()?;
         let mut out = Vec::new();
         for r in rows {
             let (name, org, latest_commit, report_json, count) = r;
@@ -285,14 +324,10 @@ impl Storage {
         Ok(cfg)
     }
 
-    pub fn list_reports(
-        &self,
-        org: Option<&str>,
-        repo: &str,
-    ) -> Result<Vec<ReportRow>, StorageError> {
+    pub fn list_reports(&self, org: &str, repo: &str) -> Result<Vec<ReportRow>, StorageError> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
-            "SELECT id, repo, commit_sha, branch, scanned_at, report_json FROM reports WHERE (?1 IS NULL OR org = ?1) AND repo = ?2 ORDER BY id DESC",
+            "SELECT id, repo, commit_sha, branch, scanned_at, report_json FROM reports WHERE org = ?1 AND repo = ?2 ORDER BY id DESC",
         )?;
         let rows = stmt.query_map(rusqlite::params![org, repo], |row| {
             Ok((
@@ -322,7 +357,7 @@ impl Storage {
 
     pub fn drift(
         &self,
-        org: Option<&str>,
+        org: &str,
         repo: &str,
         from: Option<i64>,
         to: Option<i64>,
@@ -371,11 +406,7 @@ impl Storage {
         })
     }
 
-    pub fn timeline(
-        &self,
-        org: Option<&str>,
-        repo: &str,
-    ) -> Result<Vec<TimelinePoint>, StorageError> {
+    pub fn timeline(&self, org: &str, repo: &str) -> Result<Vec<TimelinePoint>, StorageError> {
         let reports = self.list_reports(org, repo)?;
         // list_reports returns newest first; reverse to chronological.
         let mut pts: Vec<TimelinePoint> = reports
@@ -391,5 +422,126 @@ impl Storage {
             .collect();
         let _ = &mut pts;
         Ok(pts)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_report(total: usize) -> ScanReport {
+        serde_json::from_value(serde_json::json!({
+            "root": ".",
+            "files_scanned": 1,
+            "files_skipped": 0,
+            "findings": [],
+            "warnings": [],
+            "counts": {"total": total, "critical": 0, "moderate": 0, "by_language": {}}
+        }))
+        .unwrap()
+    }
+
+    fn temp_db() -> String {
+        let path = std::env::temp_dir().join(format!(
+            "pqc-guard-storage-{}-{}.db",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        path.display().to_string()
+    }
+
+    #[test]
+    fn same_named_repositories_are_isolated_in_summaries_and_reports() {
+        let storage = Storage::open_in_memory().unwrap();
+        storage
+            .insert_report("tenant-a", "shared", "a1", None, &sample_report(1))
+            .unwrap();
+        storage
+            .insert_report("tenant-b", "shared", "b1", None, &sample_report(7))
+            .unwrap();
+
+        let a = storage.list_repos("tenant-a").unwrap();
+        let b = storage.list_repos("tenant-b").unwrap();
+        assert_eq!(a.len(), 1);
+        assert_eq!(b.len(), 1);
+        assert_eq!(a[0].name, "shared");
+        assert_eq!(a[0].org, "tenant-a");
+        assert_eq!(a[0].report_count, 1);
+        assert_eq!(a[0].latest_commit.as_deref(), Some("a1"));
+        assert_eq!(a[0].total, 1);
+        assert_eq!(b[0].org, "tenant-b");
+        assert_eq!(b[0].latest_commit.as_deref(), Some("b1"));
+        assert_eq!(b[0].total, 7);
+
+        assert_eq!(storage.list_reports("tenant-a", "shared").unwrap().len(), 1);
+        assert_eq!(storage.list_reports("tenant-b", "shared").unwrap().len(), 1);
+    }
+
+    #[test]
+    fn same_repo_and_commit_can_exist_in_two_tenants() {
+        let storage = Storage::open_in_memory().unwrap();
+        storage
+            .insert_report("tenant-a", "shared", "same", None, &sample_report(1))
+            .unwrap();
+        storage
+            .insert_report("tenant-b", "shared", "same", None, &sample_report(2))
+            .unwrap();
+        assert_eq!(storage.list_reports("tenant-a", "shared").unwrap().len(), 1);
+        assert_eq!(storage.list_reports("tenant-b", "shared").unwrap().len(), 1);
+    }
+
+    #[test]
+    fn legacy_database_migrates_to_tenant_scoped_constraints() {
+        let path = temp_db();
+        {
+            let conn = rusqlite::Connection::open(&path).unwrap();
+            let legacy_report = serde_json::to_string(&sample_report(0)).unwrap();
+            conn.execute_batch(&format!(
+                "CREATE TABLE orgs (name TEXT PRIMARY KEY, created_at TEXT NOT NULL);
+                 CREATE TABLE repos (name TEXT PRIMARY KEY);
+                 CREATE TABLE reports (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    repo TEXT NOT NULL,
+                    commit_sha TEXT NOT NULL,
+                    branch TEXT,
+                    scanned_at TEXT NOT NULL,
+                    report_json TEXT NOT NULL,
+                    UNIQUE(repo, commit_sha)
+                 );
+                 INSERT INTO orgs(name, created_at) VALUES ('default', 'then');
+                 INSERT INTO repos(name) VALUES ('legacy');
+                 INSERT INTO reports(repo, commit_sha, branch, scanned_at, report_json)
+                    VALUES ('legacy', 'c1', 'main', 'then', '{legacy_report}');"
+            ))
+            .unwrap();
+        }
+
+        {
+            let storage = Storage::open(&path).unwrap();
+            let reports = storage.list_reports("default", "legacy").unwrap();
+            assert_eq!(reports.len(), 1);
+            assert_eq!(reports[0].commit, "c1");
+            storage
+                .insert_report("tenant-b", "legacy", "c1", None, &sample_report(1))
+                .unwrap();
+            assert_eq!(storage.list_reports("tenant-b", "legacy").unwrap().len(), 1);
+            assert_eq!(storage.list_repos("default").unwrap().len(), 1);
+            assert_eq!(storage.list_repos("tenant-b").unwrap().len(), 1);
+        }
+
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        let sql: String = conn
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE type='table' AND name='reports'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let normalized = sql.to_ascii_lowercase().replace([' ', '\n', '\t'], "");
+        assert!(normalized.contains("unique(org,repo,commit_sha)"), "{sql}");
+        let _ = std::fs::remove_file(&path);
     }
 }

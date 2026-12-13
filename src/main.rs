@@ -333,11 +333,25 @@ fn run_ingest(args: IngestArgs) -> Result<ExitCode> {
 
 fn run_scan_tls(args: ScanTlsArgs) -> Result<ExitCode> {
     match pqc_guard::scanner::tls_endpoint::scan_endpoint(&args.endpoint) {
-        Ok(findings) => {
-            if findings.is_empty() {
-                println!("No classical crypto detected on {}", args.endpoint);
+        Ok(scan) => {
+            println!(
+                "probe: method={} protocol={} cipher={} group={} state={:?}",
+                scan.probe.method,
+                scan.probe.protocol.as_deref().unwrap_or("indeterminate"),
+                scan.probe.cipher.as_deref().unwrap_or("indeterminate"),
+                scan.probe
+                    .key_exchange_group
+                    .as_deref()
+                    .unwrap_or("indeterminate"),
+                scan.probe.state
+            );
+            if scan.findings.is_empty() {
+                println!(
+                    "No classical certificate or key-exchange crypto detected on {} (indeterminate fields are not PQC proof)",
+                    args.endpoint
+                );
             } else {
-                for f in &findings {
+                for f in &scan.findings {
                     println!("{} {} {}", f.file_path, f.risk.as_str(), f.primitive);
                 }
             }

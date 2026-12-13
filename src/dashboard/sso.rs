@@ -1,17 +1,18 @@
-use crate::dashboard::api::AppState;
+use crate::dashboard::api::{AppState, authorize_org};
 use axum::{
     Json, Router,
     extract::{Query, State},
-    http::StatusCode,
+    http::{HeaderMap, StatusCode},
     routing::{get, post},
 };
 use serde::{Deserialize, Serialize};
+use std::time::{Duration, Instant};
 
 /// SSO provider configuration for an organization.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SsoConfig {
     pub org: String,
-    pub provider: String, // "oidc" or "saml"
+    pub provider: String, // "oidc"
     pub issuer: String,
     pub client_id: String,
     pub client_secret: String,
@@ -25,22 +26,30 @@ pub struct OidcLoginQuery {
     pub org: Option<String>,
 }
 
-/// OIDC callback with authorization code.
+/// OIDC callback with authorization code and the one-time state nonce.
 #[derive(Debug, Deserialize)]
 pub struct OidcCallbackQuery {
     pub code: String,
     pub state: String,
 }
 
-/// SAML metadata (simplified).
-#[derive(Debug, Serialize)]
-pub struct SamlMetadata {
-    pub entity_id: String,
-    pub acs_url: String,
-    pub sso_url: String,
+const STATE_TTL: Duration = Duration::from_secs(600);
+
+fn issue_state(state: &AppState, org: &str) -> String {
+    let nonce = uuid::Uuid::new_v4().to_string();
+    let mut states = state.sso_states.lock().unwrap();
+    states.retain(|_, (_, issued)| issued.elapsed() < STATE_TTL);
+    states.insert(nonce.clone(), (org.to_string(), Instant::now()));
+    nonce
 }
 
-/// Initiate OIDC login — redirect to provider.
+fn consume_state(state: &AppState, nonce: &str) -> Option<String> {
+    let mut states = state.sso_states.lock().unwrap();
+    let (org, issued) = states.remove(nonce)?;
+    (issued.elapsed() < STATE_TTL).then_some(org)
+}
+
+/// Initiate OIDC login — redirect to provider with a one-time state nonce.
 pub async fn oidc_login(
     State(state): State<AppState>,
     Query(q): Query<OidcLoginQuery>,
@@ -50,23 +59,27 @@ pub async fn oidc_login(
         .storage
         .get_sso_config(org)
         .map_err(|_| StatusCode::NOT_FOUND)?;
+    if cfg.provider != "oidc" {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let nonce = issue_state(&state, org);
     let auth_url = format!(
         "{}/authorize?client_id={}&redirect_uri={}&response_type=code&scope={}&state={}",
         cfg.issuer.trim_end_matches('/'),
         cfg.client_id,
         cfg.redirect_uri,
         cfg.scopes.replace(' ', "%20"),
-        org,
+        nonce,
     );
     Ok(axum::response::Redirect::temporary(&auth_url))
 }
 
-/// Handle OIDC callback — exchange code for tokens.
+/// Handle OIDC callback — validate state, then exchange the code for tokens.
 pub async fn oidc_callback(
     State(state): State<AppState>,
     Query(q): Query<OidcCallbackQuery>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
-    let org = q.state.clone();
+    let org = consume_state(&state, &q.state).ok_or(StatusCode::BAD_REQUEST)?;
     let cfg = state
         .storage
         .get_sso_config(&org)
@@ -100,55 +113,23 @@ pub async fn oidc_callback(
     })))
 }
 
-/// SAML Assertion Consumer Service — receive and validate SAML response.
-#[derive(Debug, Deserialize)]
-pub struct SamlAcsForm {
-    pub saml_response: String,
-}
-
-pub async fn saml_acs(
-    State(_state): State<AppState>,
-    axum::extract::Path(org): axum::extract::Path<String>,
-    axum::extract::Form(form): axum::extract::Form<SamlAcsForm>,
-) -> Result<Json<serde_json::Value>, StatusCode> {
-    // Decode base64 SAML response (best-effort; full XML signature validation
-    // requires a SAML library; here we extract NameID for session bootstrap).
-    use base64::Engine;
-    let decoded = base64::engine::general_purpose::STANDARD
-        .decode(form.saml_response.as_bytes())
-        .map_err(|_| StatusCode::BAD_REQUEST)?;
-    let xml = String::from_utf8_lossy(&decoded);
-    let name_id = xml
-        .split("<saml:NameID")
-        .nth(1)
-        .and_then(|s| s.split('>').nth(1))
-        .and_then(|s| s.split("</saml:NameID>").next())
-        .unwrap_or("")
-        .to_string();
-    Ok(Json(serde_json::json!({
-        "status": "ok",
-        "org": org,
-        "name_id": name_id,
-    })))
-}
-
-/// SAML metadata endpoint for IdP configuration.
-pub async fn saml_metadata(
-    State(_state): State<AppState>,
-    axum::extract::Path(org): axum::extract::Path<String>,
-) -> Json<SamlMetadata> {
-    Json(SamlMetadata {
-        entity_id: format!("https://pqc-guard.fly.dev/saml/{}", org),
-        acs_url: format!("https://pqc-guard.fly.dev/api/sso/saml/acs/{}", org),
-        sso_url: format!("https://pqc-guard.fly.dev/api/sso/saml/sso/{}", org),
-    })
-}
-
-/// Store SSO config for an org.
+/// Store SSO config for the authenticated tenant's org.
 pub async fn configure_sso(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Json(config): Json<SsoConfig>,
 ) -> Result<StatusCode, StatusCode> {
+    authorize_org(&state, &headers, &config.org)?;
+    if config.provider != "oidc" {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    if config.issuer.trim().is_empty()
+        || config.client_id.trim().is_empty()
+        || config.client_secret.trim().is_empty()
+        || config.redirect_uri.trim().is_empty()
+    {
+        return Err(StatusCode::BAD_REQUEST);
+    }
     state
         .storage
         .save_sso_config(&config)
@@ -160,7 +141,46 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/sso/login", get(oidc_login))
         .route("/api/sso/callback", get(oidc_callback))
-        .route("/api/sso/saml/metadata/:org", get(saml_metadata))
-        .route("/api/sso/saml/acs/:org", post(saml_acs))
         .route("/api/sso/configure", post(configure_sso))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+
+    fn app_state() -> AppState {
+        AppState {
+            storage: Arc::new(crate::dashboard::Storage::open_in_memory().unwrap()),
+            token: Some("admin".into()),
+            auth_required: true,
+            tenants: Arc::new(std::collections::HashMap::new()),
+            secure_cookies: false,
+            sso_states: Arc::new(Mutex::new(std::collections::HashMap::new())),
+            webhook_url: None,
+            audit_log: None,
+            rate: Arc::new(Mutex::new((0, Instant::now()))),
+        }
+    }
+
+    #[test]
+    fn state_nonce_is_one_time_and_org_bound() {
+        let state = app_state();
+        let nonce = issue_state(&state, "tenant-a");
+        assert_eq!(consume_state(&state, &nonce), Some("tenant-a".into()));
+        assert_eq!(consume_state(&state, &nonce), None);
+        assert_eq!(consume_state(&state, "unknown"), None);
+    }
+
+    #[test]
+    fn expired_state_nonce_is_rejected() {
+        let state = app_state();
+        let nonce = issue_state(&state, "tenant-a");
+        {
+            let mut states = state.sso_states.lock().unwrap();
+            let (_, issued) = states.get_mut(&nonce).unwrap();
+            *issued = Instant::now() - STATE_TTL - Duration::from_secs(1);
+        }
+        assert_eq!(consume_state(&state, &nonce), None);
+    }
 }
