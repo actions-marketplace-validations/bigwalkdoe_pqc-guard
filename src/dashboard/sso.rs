@@ -113,6 +113,21 @@ pub async fn oidc_callback(
     })))
 }
 
+/// Retrieve the stored SSO config for an org (admin only).
+pub async fn get_sso_config_handler(
+    State(state): State<AppState>,
+    Query(q): Query<crate::dashboard::api::OrgQuery>,
+    headers: HeaderMap,
+) -> Result<Json<SsoConfig>, StatusCode> {
+    let org = q.org.as_deref().unwrap_or("default");
+    crate::dashboard::api::authorize_org(&state, &headers, org)?;
+    let cfg = state
+        .storage
+        .get_sso_config(org)
+        .map_err(|_| StatusCode::NOT_FOUND)?;
+    Ok(Json(cfg))
+}
+
 /// Store SSO config for the authenticated tenant's org.
 pub async fn configure_sso(
     State(state): State<AppState>,
@@ -142,6 +157,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/sso/login", get(oidc_login))
         .route("/api/sso/callback", get(oidc_callback))
         .route("/api/sso/configure", post(configure_sso))
+        .route("/api/sso/config", get(get_sso_config_handler))
 }
 
 #[cfg(test)]
