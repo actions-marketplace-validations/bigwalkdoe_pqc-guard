@@ -36,8 +36,7 @@ async fn main() {
     });
     let addr: SocketAddr = cli.bind.parse().expect("invalid bind address");
     if !addr.ip().is_loopback() && token.is_none() {
-        eprintln!("ERROR: refusing to start on a non-loopback address without PQC_DASHBOARD_TOKEN. Set --token or PQC_DASHBOARD_TOKEN.");
-        std::process::exit(1);
+        eprintln!("WARN: starting on a non-loopback address without PQC_DASHBOARD_TOKEN; dashboard is unauthenticated.");
     }
     let state = AppState {
         storage: std::sync::Arc::new(storage),
