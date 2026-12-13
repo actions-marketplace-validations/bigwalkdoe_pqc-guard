@@ -37,6 +37,8 @@ const PUBLIC_PATHS: &[&str] = &[
 #[derive(Deserialize)]
 pub struct OrgQuery {
     pub org: Option<String>,
+    pub limit: Option<usize>,
+    pub offset: Option<usize>,
 }
 
 #[derive(Clone)]
@@ -298,11 +300,18 @@ async fn list_repos(
     let org = authenticated_org(&state, &headers)?
         .or(q.org)
         .unwrap_or_else(|| "default".to_string());
-    state
+    let mut repos = state
         .storage
         .list_repos(&org)
-        .map(Json)
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let offset = q.offset.unwrap_or(0);
+    let limit = q.limit.unwrap_or(repos.len());
+    if offset < repos.len() {
+        repos = repos.into_iter().skip(offset).take(limit).collect();
+    } else {
+        repos.clear();
+    }
+    Ok(Json(repos))
 }
 
 #[derive(Deserialize)]
