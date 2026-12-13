@@ -52,8 +52,10 @@ function contactSales() {
   window.location.href = 'mailto:bigwalkdoe@gmail.com?subject=Enterprise%20inquiry%20-%20' + encodeURIComponent(org);
 }
 async function upgrade(tier) {
-  const org = document.getElementById('org').value || 'default';
-  const email = document.getElementById('email').value || 'buyer@example.com';
+  const org = (document.getElementById('org').value || '').trim();
+  const email = (document.getElementById('email').value || '').trim();
+  if (!org) { alert('Organization name is required'); return; }
+  if (!email) { alert('Email is required'); return; }
   const r = await fetch('/api/paystack/initialize', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ org, tier, email, callback_url: window.location.href }) });
   if (!r.ok) { alert('Upgrade failed'); return; }
   const d = await r.json();

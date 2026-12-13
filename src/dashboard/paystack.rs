@@ -32,6 +32,9 @@ pub async fn initialize_transaction(
     let paystack_key =
         std::env::var("PAYSTACK_SECRET_KEY").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
+    if req.org.trim().is_empty() || req.email.trim().is_empty() {
+        return Err(StatusCode::BAD_REQUEST);
+    }
     let amount = match req.tier.as_str() {
         "team" => 4900 * 100, // $49 in kobo (Paystack uses smallest currency unit)
         _ => return Err(StatusCode::BAD_REQUEST),
