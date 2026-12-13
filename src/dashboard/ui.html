@@ -23,6 +23,7 @@
   <label style="margin-left:1rem;">Email: <input id="email" placeholder="you@example.com" style="width:200px;" /></label>
   <label style="margin-left:1rem;">Tier: <span id="tier">community</span></label>
   <button onclick="upgrade('team')" style="margin-left:1rem;">Upgrade to Team ($49/dev/mo)</button>
+  <button onclick="contactSales()" style="margin-left:1rem;">Enterprise (contact sales)</button>
 </div>
 
 <div class="card">
@@ -46,6 +47,10 @@
 </div>
 
 <script>
+function contactSales() {
+  const org = (document.getElementById('org') && document.getElementById('org').value) || 'default';
+  window.location.href = 'mailto:sales@pqc-guard.dev?subject=Enterprise%20inquiry%20-%20' + encodeURIComponent(org);
+}
 async function upgrade(tier) {
   const org = document.getElementById('org').value || 'default';
   const email = document.getElementById('email').value || 'buyer@example.com';
