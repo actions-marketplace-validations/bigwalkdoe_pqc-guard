@@ -246,6 +246,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/tier", get(get_tier).post(set_tier))
         .route("/api/alerts", get(list_alerts))
         .route("/api/version", get(version_info))
+        .route("/api/webhook/test", post(test_webhook))
         .route("/api/findings", get(search_findings))
         .route("/api/repos/:repo/reports", get(list_reports))
         .route("/api/repos/:repo", delete(delete_repo))
@@ -306,6 +307,24 @@ async fn search_findings(
         .search_findings(&org, &query)
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(Json(hits))
+}
+
+async fn test_webhook(
+    State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
+) -> Result<StatusCode, StatusCode> {
+    check_auth(&state, &headers)?;
+    require_admin(&state, &headers)?;
+    let url = state.webhook_url.clone().ok_or(StatusCode::BAD_REQUEST)?;
+    let payload = serde_json::json!({"event": "test", "message": "pqc-guard webhook test"});
+    let res = reqwest::blocking::Client::new()
+        .post(&url)
+        .json(&payload)
+        .send();
+    match res {
+        Ok(r) if r.status().is_success() => Ok(StatusCode::NO_CONTENT),
+        _ => Err(StatusCode::BAD_GATEWAY),
+    }
 }
 
 async fn version_info() -> Json<serde_json::Value> {
