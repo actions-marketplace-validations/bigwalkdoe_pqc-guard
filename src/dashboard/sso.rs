@@ -5,6 +5,7 @@ use axum::{
     http::{HeaderMap, StatusCode},
     routing::{get, post},
 };
+use samael::crypto::{CertificateDer, Crypto, CryptoProvider, ReduceMode, XmlSec};
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
 
@@ -202,6 +203,32 @@ pub async fn get_saml_config_handler(
         .map_err(|_| StatusCode::NOT_FOUND)
 }
 
+#[derive(Debug, serde::Deserialize)]
+pub struct SamlVerifyBody {
+    pub org: Option<String>,
+    pub xml: String,
+}
+
+pub async fn saml_verify(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<SamlVerifyBody>,
+) -> Result<Json<serde_json::Value>, StatusCode> {
+    let org = body.org.as_deref().unwrap_or("default");
+    authorize_org(&state, &headers, org)?;
+    let cfg = state
+        .storage
+        .get_saml_config(org)
+        .map_err(|_| StatusCode::NOT_FOUND)?;
+    let cert_der = openssl::x509::X509::from_pem(cfg.certificate.as_bytes())
+        .and_then(|c| c.to_der())
+        .map_err(|_| StatusCode::BAD_REQUEST)?;
+    let cert = CertificateDer::from(cert_der);
+    let valid =
+        XmlSec::reduce_xml_to_signed(&body.xml, &[cert], ReduceMode::ValidateAndMark).is_ok();
+    Ok(Json(serde_json::json!({"valid": valid})))
+}
+
 /// Generate basic SAML SP metadata from a stored config.
 pub async fn saml_metadata(
     State(state): State<AppState>,
@@ -232,6 +259,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/sso/configure", post(configure_sso))
         .route("/api/sso/config", get(get_sso_config_handler))
         .route("/api/sso/saml/metadata", get(saml_metadata))
+        .route("/api/sso/saml/verify", post(saml_verify))
         .route("/api/sso/saml/configure", post(configure_saml))
         .route("/api/sso/saml/config", get(get_saml_config_handler))
 }

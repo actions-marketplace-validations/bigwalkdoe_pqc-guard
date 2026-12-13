@@ -1,0 +1,1 @@
+openssl = { version = "0.10", optional = true }
