@@ -43,6 +43,13 @@ pub fn scan_dockerfile(content: &str) -> Vec<ContainerFinding> {
                 kind: "base-image".to_string(),
                 detail: trimmed.to_string(),
             });
+            if lower.contains("crypto") || lower.contains("openssl") {
+                out.push(ContainerFinding {
+                    line: idx + 1,
+                    kind: "crypto-base-image".to_string(),
+                    detail: trimmed.to_string(),
+                });
+            }
         }
         if lower.starts_with("run ") {
             for tool in CRYPTO_TOOLS {
@@ -106,5 +113,12 @@ mod tests {
         let findings = scan_dockerfile(df);
         assert!(findings.iter().any(|f| f.kind == "crypto-package"));
         assert!(findings.iter().any(|f| f.kind == "key-material"));
+    }
+
+    #[test]
+    fn flags_crypto_base_image() {
+        let df = "FROM openssl:3.0\nRUN echo hi\n";
+        let findings = scan_dockerfile(df);
+        assert!(findings.iter().any(|f| f.kind == "crypto-base-image"));
     }
 }
