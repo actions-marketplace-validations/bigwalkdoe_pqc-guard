@@ -127,5 +127,17 @@ loadRepos();
 setInterval(loadOverview, 10000);
 setInterval(loadRepos, 10000);
 </script>
+<textarea id='dockerfile' rows='6' cols='60' placeholder='Paste Dockerfile here'></textarea>
+<button onclick='scanContainer()'>Scan container</button>
+<div id='containerresult'></div>
+<script>
+async function scanContainer() {
+  const df = document.getElementById('dockerfile').value;
+  const r = await fetch('/api/scan/container', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ dockerfile: df }) });
+  const items = await r.json();
+  document.getElementById('containerresult').innerHTML = items.map(i => `<div>${i.line}: ${i.kind} — ${i.detail}</div>`).join('') || 'No findings';
+}
+</script>
+
 </body>
 </html>
