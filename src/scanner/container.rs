@@ -99,4 +99,12 @@ mod tests {
         assert_eq!(findings.len(), 1);
         assert_eq!(findings[0].kind, "base-image");
     }
+
+    #[test]
+    fn flags_crypto_package_and_key_material() {
+        let df = "FROM ubuntu:22.04\nRUN apt-get install -y libssl-dev python-cryptography\nCOPY server.key /app/server.key\n";
+        let findings = scan_dockerfile(df);
+        assert!(findings.iter().any(|f| f.kind == "crypto-package"));
+        assert!(findings.iter().any(|f| f.kind == "key-material"));
+    }
 }
