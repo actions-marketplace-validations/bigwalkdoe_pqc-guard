@@ -9,5 +9,5 @@ pub mod ui;
 pub use api::AppState;
 pub use storage::{
     DriftResult, FindingHit, OrgInfo, OrgOverview, PrTemplate, RemediationItem, RepoSummary,
-    ReportRow, SamlConfig, Storage, StorageError, TimelinePoint,
+    ReportRow, SamlConfig, Storage, StorageError, TimelinePoint, WorkflowTemplate,
 };
