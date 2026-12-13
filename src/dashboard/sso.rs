@@ -202,12 +202,27 @@ pub async fn get_saml_config_handler(
         .map_err(|_| StatusCode::NOT_FOUND)
 }
 
-/// SAML is planned but not implemented (XML signature validation missing).
-pub async fn saml_metadata() -> (StatusCode, &'static str) {
-    (
-        StatusCode::NOT_IMPLEMENTED,
-        "SAML is planned; not implemented yet",
-    )
+/// Generate basic SAML SP metadata from a stored config.
+pub async fn saml_metadata(
+    State(state): State<AppState>,
+    Query(q): Query<OidcLoginQuery>,
+) -> Result<(StatusCode, String), StatusCode> {
+    let org = q.org.as_deref().unwrap_or("default");
+    let cfg = state
+        .storage
+        .get_saml_config(org)
+        .map_err(|_| StatusCode::NOT_FOUND)?;
+    let xml = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<EntityDescriptor xmlns="urn:oasis:names:tc:SAML:2.0:metadata" entityID="{}">
+  <SPSSODescriptor protocolSupportEnumeration="urn:oasis:names:tc:SAML:2.0:protocol">
+    <NameIDFormat>urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress</NameIDFormat>
+    <AssertionConsumerService Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST" Location="{}" index="0" isDefault="true"/>
+  </SPSSODescriptor>
+</EntityDescriptor>"#,
+        cfg.sp_entity_id, cfg.idp_sso_url
+    );
+    Ok((StatusCode::OK, xml))
 }
 
 pub fn router() -> Router<AppState> {
