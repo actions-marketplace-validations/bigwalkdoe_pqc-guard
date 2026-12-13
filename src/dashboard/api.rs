@@ -31,6 +31,7 @@ const PUBLIC_PATHS: &[&str] = &[
     "/api/paystack/webhook",
     "/api/sso/login",
     "/api/sso/callback",
+    "/api/sso/saml/acs",
 ];
 
 #[derive(Deserialize)]

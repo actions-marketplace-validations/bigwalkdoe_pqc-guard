@@ -1,10 +1,11 @@
 use crate::dashboard::api::{AppState, authorize_org};
 use axum::{
     Json, Router,
-    extract::{Query, State},
+    extract::{Form, Query, State},
     http::{HeaderMap, StatusCode},
     routing::{get, post},
 };
+use base64::Engine;
 use samael::crypto::{CertificateDer, CryptoProvider, ReduceMode, XmlSec};
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
@@ -28,6 +29,14 @@ pub struct OidcLoginQuery {
 }
 
 /// OIDC callback with authorization code and the one-time state nonce.
+#[derive(Debug, Deserialize)]
+pub struct SamlAcsBody {
+    #[serde(rename = "SAMLResponse")]
+    pub saml_response: String,
+    #[serde(rename = "RelayState")]
+    pub relay_state: Option<String>,
+}
+
 #[derive(Debug, Deserialize)]
 pub struct OidcCallbackQuery {
     pub code: String,
@@ -229,6 +238,46 @@ pub async fn saml_verify(
     Ok(Json(serde_json::json!({"valid": valid})))
 }
 
+pub async fn saml_acs(
+    State(state): State<AppState>,
+    Form(body): Form<SamlAcsBody>,
+) -> Result<Json<serde_json::Value>, StatusCode> {
+    let org = body.relay_state.as_deref().unwrap_or("default");
+    let cfg = state
+        .storage
+        .get_saml_config(org)
+        .map_err(|_| StatusCode::NOT_FOUND)?;
+    // decode base64
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(body.saml_response.trim())
+        .map_err(|_| StatusCode::BAD_REQUEST)?;
+    let xml = String::from_utf8(bytes).map_err(|_| StatusCode::BAD_REQUEST)?;
+    // verify signature
+    let cert_der = openssl::x509::X509::from_pem(cfg.certificate.as_bytes())
+        .and_then(|c| c.to_der())
+        .map_err(|_| StatusCode::BAD_REQUEST)?;
+    let cert = samael::crypto::CertificateDer::from(cert_der);
+    samael::crypto::XmlSec::reduce_xml_to_signed(
+        &xml,
+        &[cert],
+        samael::crypto::ReduceMode::ValidateAndMark,
+    )
+    .map_err(|_| StatusCode::UNAUTHORIZED)?;
+    // extract NameID (simple)
+    let subject = extract_name_id(&xml).unwrap_or_else(|| "unknown".to_string());
+    Ok(Json(
+        serde_json::json!({"status": "ok", "org": org, "subject": subject}),
+    ))
+}
+
+fn extract_name_id(xml: &str) -> Option<String> {
+    let start = xml.find("<saml:NameID")?;
+    let tag_end = xml[start..].find('>')? + start;
+    let content_start = tag_end + 1;
+    let content_end = xml[content_start..].find("</saml:NameID>")? + content_start;
+    Some(xml[content_start..content_end].trim().to_string())
+}
+
 /// Generate basic SAML SP metadata from a stored config.
 pub async fn saml_metadata(
     State(state): State<AppState>,
@@ -259,6 +308,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/sso/configure", post(configure_sso))
         .route("/api/sso/config", get(get_sso_config_handler))
         .route("/api/sso/saml/metadata", get(saml_metadata))
+        .route("/api/sso/saml/acs", post(saml_acs))
         .route("/api/sso/saml/verify", post(saml_verify))
         .route("/api/sso/saml/configure", post(configure_saml))
         .route("/api/sso/saml/config", get(get_saml_config_handler))
