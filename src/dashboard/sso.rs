@@ -320,6 +320,20 @@ fn urlencoding(s: &str) -> String {
         .collect()
 }
 
+/// Build SAML SP metadata XML from entity id and ACS url.
+pub fn build_saml_metadata(entity_id: &str, acs_url: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<EntityDescriptor xmlns="urn:oasis:names:tc:SAML:2.0:metadata" entityID="{}">
+  <SPSSODescriptor protocolSupportEnumeration="urn:oasis:names:tc:SAML:2.0:protocol">
+    <NameIDFormat>urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress</NameIDFormat>
+    <AssertionConsumerService Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST" Location="{}" index="0" isDefault="true"/>
+  </SPSSODescriptor>
+</EntityDescriptor>"#,
+        entity_id, acs_url
+    )
+}
+
 /// Generate basic SAML SP metadata from a stored config.
 pub async fn saml_metadata(
     State(state): State<AppState>,
@@ -330,17 +344,10 @@ pub async fn saml_metadata(
         .storage
         .get_saml_config(org)
         .map_err(|_| StatusCode::NOT_FOUND)?;
-    let xml = format!(
-        r#"<?xml version="1.0" encoding="UTF-8"?>
-<EntityDescriptor xmlns="urn:oasis:names:tc:SAML:2.0:metadata" entityID="{}">
-  <SPSSODescriptor protocolSupportEnumeration="urn:oasis:names:tc:SAML:2.0:protocol">
-    <NameIDFormat>urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress</NameIDFormat>
-    <AssertionConsumerService Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST" Location="{}" index="0" isDefault="true"/>
-  </SPSSODescriptor>
-</EntityDescriptor>"#,
-        cfg.sp_entity_id, cfg.idp_sso_url
-    );
-    Ok((StatusCode::OK, xml))
+    Ok((
+        StatusCode::OK,
+        build_saml_metadata(&cfg.sp_entity_id, &cfg.idp_sso_url),
+    ))
 }
 
 pub fn router() -> Router<AppState> {
@@ -375,6 +382,14 @@ mod tests {
             audit_log: None,
             rate: Arc::new(Mutex::new((0, Instant::now()))),
         }
+    }
+
+    #[test]
+    fn metadata_contains_entity_and_acs() {
+        let xml = build_saml_metadata("https://sp.example.com", "https://sp.example.com/acs");
+        assert!(xml.contains("https://sp.example.com"));
+        assert!(xml.contains("AssertionConsumerService"));
+        assert!(xml.contains("https://sp.example.com/acs"));
     }
 
     #[test]
