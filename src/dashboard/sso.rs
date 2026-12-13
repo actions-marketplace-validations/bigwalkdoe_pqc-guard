@@ -155,6 +155,7 @@ mod tests {
             token: Some("admin".into()),
             auth_required: true,
             tenants: Arc::new(std::collections::HashMap::new()),
+            tenant_roles: Arc::new(std::collections::HashMap::new()),
             secure_cookies: false,
             sso_states: Arc::new(Mutex::new(std::collections::HashMap::new())),
             webhook_url: None,

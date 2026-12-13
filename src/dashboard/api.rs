@@ -46,6 +46,8 @@ pub struct AppState {
     /// Optional per-tenant bearer token -> org mapping. When set, tenant identity is
     /// derived from the authenticated token and request-supplied org values are ignored.
     pub tenants: Arc<HashMap<String, String>>,
+    /// Per-tenant role mapping (token -> "admin" or "viewer"). Global token is admin.
+    pub tenant_roles: Arc<HashMap<String, String>>,
     /// Set the `Secure` attribute on session cookies when serving over TLS.
     pub secure_cookies: bool,
     /// Pending OIDC `state` nonces -> (org, issued_at). Consumed once by the callback.
@@ -141,6 +143,34 @@ pub(crate) fn authenticated_org(
 }
 
 /// Reject a request that tries to act on an organization other than its authenticated tenant.
+/// Resolve the authenticated tenant's role ("admin" or "viewer"). Global token and
+/// unauthenticated (loopback) deployments are treated as admin.
+pub(crate) fn authenticated_role(state: &AppState, headers: &axum::http::HeaderMap) -> String {
+    if state.tenants.is_empty() {
+        return "admin".to_string();
+    }
+    if let Some(provided) = credential_from_headers(headers) {
+        if state.token.as_deref() == Some(provided.as_str()) {
+            return "admin".to_string();
+        }
+        if let Some(role) = state.tenant_roles.get(&provided) {
+            return role.clone();
+        }
+    }
+    "viewer".to_string()
+}
+
+pub(crate) fn require_admin(
+    state: &AppState,
+    headers: &axum::http::HeaderMap,
+) -> Result<(), StatusCode> {
+    if authenticated_role(state, headers) == "admin" {
+        Ok(())
+    } else {
+        Err(StatusCode::FORBIDDEN)
+    }
+}
+
 pub(crate) fn authorize_org(
     state: &AppState,
     headers: &axum::http::HeaderMap,
@@ -359,6 +389,7 @@ async fn ingest(
         r.0 += 1;
     }
     check_auth(&state, &headers)?;
+    require_admin(&state, &headers)?;
     let auth_org = authenticated_org(&state, &headers)?;
     let org = auth_org
         .as_deref()
@@ -431,6 +462,7 @@ mod tests {
             token: token.map(str::to_string),
             auth_required,
             tenants: Arc::new(std::collections::HashMap::new()),
+            tenant_roles: Arc::new(std::collections::HashMap::new()),
             secure_cookies: false,
             sso_states: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
             webhook_url: None,
