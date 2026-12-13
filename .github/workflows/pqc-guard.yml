@@ -20,4 +20,3 @@ jobs:
         with:
           path: .
           fail-on: never
-          baseline: .github/pqc-baseline.json
