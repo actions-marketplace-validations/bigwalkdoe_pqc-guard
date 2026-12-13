@@ -211,6 +211,7 @@ pub fn router(state: AppState) -> Router {
         .route(LOGIN_PATH, get(login_page).post(login_submit))
         .route("/logout", get(logout))
         .route("/api/repos", get(list_repos))
+        .route("/api/overview", get(org_overview))
         .route("/api/repos/:repo/reports", get(list_reports))
         .route("/api/repos/:repo/drift", get(drift))
         .route("/api/repos/:repo/timeline", get(timeline))
@@ -238,6 +239,23 @@ async fn list_repos(
     state
         .storage
         .list_repos(&org)
+        .map(Json)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
+}
+
+
+async fn org_overview(
+    State(state): State<AppState>,
+    Query(q): Query<OrgQuery>,
+    headers: axum::http::HeaderMap,
+) -> Result<Json<crate::dashboard::OrgOverview>, StatusCode> {
+    check_auth(&state, &headers)?;
+    let org = authenticated_org(&state, &headers)?
+        .or(q.org)
+        .unwrap_or_else(|| "default".to_string());
+    state
+        .storage
+        .org_overview(&org)
         .map(Json)
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
 }
