@@ -344,6 +344,14 @@ impl Storage {
         Ok(())
     }
 
+    pub fn stats(&self) -> Result<(usize, usize, usize), StorageError> {
+        let conn = self.conn.lock().unwrap();
+        let orgs: usize = conn.query_row("SELECT COUNT(*) FROM orgs", [], |r| r.get(0))?;
+        let repos: usize = conn.query_row("SELECT COUNT(*) FROM repos", [], |r| r.get(0))?;
+        let reports: usize = conn.query_row("SELECT COUNT(*) FROM reports", [], |r| r.get(0))?;
+        Ok((orgs, repos, reports))
+    }
+
     pub fn list_orgs(&self) -> Result<Vec<OrgInfo>, StorageError> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare("SELECT name, tier, created_at FROM orgs ORDER BY name")?;
