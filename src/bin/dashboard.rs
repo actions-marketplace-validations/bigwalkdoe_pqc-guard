@@ -41,10 +41,19 @@ async fn main() {
         );
     }
     let auth_required = !addr.ip().is_loopback() || token.is_some();
+    let mut tenants = std::collections::HashMap::new();
+    if let Ok(map) = std::env::var("PQC_DASHBOARD_TENANTS") {
+        for pair in map.split(',') {
+            if let Some((tok, org)) = pair.split_once('=') {
+                tenants.insert(tok.trim().to_string(), org.trim().to_string());
+            }
+        }
+    }
     let state = AppState {
         storage: std::sync::Arc::new(storage),
         token,
         auth_required,
+        tenants: std::sync::Arc::new(tenants),
         webhook_url: cli.webhook_url,
         audit_log: cli.audit_log.clone(),
         rate: std::sync::Arc::new(std::sync::Mutex::new((0, std::time::Instant::now()))),

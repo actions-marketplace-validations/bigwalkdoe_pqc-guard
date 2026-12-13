@@ -22,6 +22,9 @@ pub struct AppState {
     pub storage: Arc<Storage>,
     pub token: Option<String>,
     pub auth_required: bool,
+    /// Optional per-tenant bearer token -> org mapping. When set, tenant identity is
+    /// derived from the authenticated token and request-supplied org values are ignored.
+    pub tenants: Arc<std::collections::HashMap<String, String>>,
     pub webhook_url: Option<String>,
     pub audit_log: Option<String>,
     pub rate: Arc<std::sync::Mutex<(u32, std::time::Instant)>>,
@@ -64,6 +67,31 @@ fn check_auth(state: &AppState, headers: &axum::http::HeaderMap) -> Result<(), S
     }
 }
 
+/// Resolve the authenticated tenant org for a request.
+///
+/// When per-tenant tokens are configured, the org is derived from the bearer token and any
+/// request-supplied org value is ignored. Otherwise `None` is returned and the legacy
+/// request-scoped `org` query/body value is used.
+fn authenticated_org(
+    state: &AppState,
+    headers: &axum::http::HeaderMap,
+) -> Result<Option<String>, StatusCode> {
+    if state.tenants.is_empty() {
+        return Ok(None);
+    }
+    let provided = headers
+        .get(axum::http::header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .ok_or(StatusCode::UNAUTHORIZED)?;
+    state
+        .tenants
+        .get(provided)
+        .cloned()
+        .map(Some)
+        .ok_or(StatusCode::UNAUTHORIZED)
+}
+
 pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/", get(index))
@@ -88,9 +116,10 @@ async fn list_repos(
     headers: axum::http::HeaderMap,
 ) -> Result<Json<Vec<crate::dashboard::RepoSummary>>, StatusCode> {
     check_auth(&state, &headers)?;
+    let org = authenticated_org(&state, &headers)?.or(q.org);
     state
         .storage
-        .list_repos(q.org.as_deref())
+        .list_repos(org.as_deref())
         .map(Json)
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
 }
@@ -102,9 +131,10 @@ async fn list_reports(
     headers: axum::http::HeaderMap,
 ) -> Result<Json<Vec<crate::dashboard::ReportRow>>, StatusCode> {
     check_auth(&state, &headers)?;
+    let org = authenticated_org(&state, &headers)?.or(q.org);
     state
         .storage
-        .list_reports(q.org.as_deref(), &repo)
+        .list_reports(org.as_deref(), &repo)
         .map(Json)
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
 }
@@ -116,9 +146,10 @@ async fn drift(
     headers: axum::http::HeaderMap,
 ) -> Result<Json<crate::dashboard::DriftResult>, StatusCode> {
     check_auth(&state, &headers)?;
+    let org = authenticated_org(&state, &headers)?.or(q.org);
     state
         .storage
-        .drift(q.org.as_deref(), &repo, q.from, q.to)
+        .drift(org.as_deref(), &repo, q.from, q.to)
         .map(Json)
         .map_err(|e| match e {
             crate::dashboard::StorageError::NotFound(_) => StatusCode::NOT_FOUND,
@@ -133,9 +164,10 @@ async fn timeline(
     headers: axum::http::HeaderMap,
 ) -> Result<Json<Vec<crate::dashboard::TimelinePoint>>, StatusCode> {
     check_auth(&state, &headers)?;
+    let org = authenticated_org(&state, &headers)?.or(q.org);
     state
         .storage
-        .timeline(q.org.as_deref(), &repo)
+        .timeline(org.as_deref(), &repo)
         .map(Json)
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
 }
@@ -158,7 +190,11 @@ async fn ingest(
         r.0 += 1;
     }
     check_auth(&state, &headers)?;
-    let org = body.org.as_deref().unwrap_or("default");
+    let auth_org = authenticated_org(&state, &headers)?;
+    let org = auth_org
+        .as_deref()
+        .or(body.org.as_deref())
+        .unwrap_or("default");
     // Tier enforcement: check repo count against tier limit.
     let tier_str = state
         .storage
@@ -224,6 +260,7 @@ mod tests {
             storage: Arc::new(Storage::open_in_memory().unwrap()),
             token: token.map(str::to_string),
             auth_required,
+            tenants: Arc::new(std::collections::HashMap::new()),
             webhook_url: None,
             audit_log: None,
             rate: Arc::new(std::sync::Mutex::new((0, std::time::Instant::now()))),
@@ -273,5 +310,36 @@ mod tests {
     #[test]
     fn valid_bearer_token_is_accepted() {
         assert!(check_auth(&state(Some("secret"), true), &bearer("secret")).is_ok());
+    }
+
+    fn tenant_state() -> AppState {
+        let mut s = state(Some("global"), true);
+        let mut map = std::collections::HashMap::new();
+        map.insert("tok-a".to_string(), "tenant-a".to_string());
+        map.insert("tok-b".to_string(), "tenant-b".to_string());
+        s.tenants = Arc::new(map);
+        s
+    }
+
+    #[test]
+    fn tenant_is_derived_from_token() {
+        let s = tenant_state();
+        assert_eq!(
+            authenticated_org(&s, &bearer("tok-a")).unwrap(),
+            Some("tenant-a".to_string())
+        );
+        assert_eq!(
+            authenticated_org(&s, &bearer("tok-b")).unwrap(),
+            Some("tenant-b".to_string())
+        );
+    }
+
+    #[test]
+    fn unknown_tenant_token_is_rejected() {
+        let s = tenant_state();
+        assert_eq!(
+            authenticated_org(&s, &bearer("nope")).unwrap_err(),
+            StatusCode::UNAUTHORIZED
+        );
     }
 }
