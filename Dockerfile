@@ -1,7 +1,7 @@
 # Build stage
 FROM rust:1.90-slim AS builder
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    pkg-config libssl-dev libxml2-dev libxmlsec1-dev libltdl-dev && rm -rf /var/lib/apt/lists/*
+    pkg-config libssl-dev libxml2-dev libxmlsec1-dev libltdl-dev libclang-dev && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY . .
 RUN cargo build --release --features dashboard
