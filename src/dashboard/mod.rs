@@ -8,5 +8,6 @@ pub mod ui;
 
 pub use api::AppState;
 pub use storage::{
-    DriftResult, OrgOverview, RepoSummary, ReportRow, Storage, StorageError, TimelinePoint,
+    DriftResult, FindingHit, OrgOverview, RepoSummary, ReportRow, Storage, StorageError,
+    TimelinePoint,
 };

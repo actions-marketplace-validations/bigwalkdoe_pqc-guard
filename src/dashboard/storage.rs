@@ -67,6 +67,16 @@ pub struct DriftResult {
     pub new_findings: Vec<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FindingHit {
+    pub repo: String,
+    pub file_path: String,
+    pub line_start: usize,
+    pub primitive: String,
+    pub risk: String,
+    pub nist_replacement: String,
+}
+
 pub struct Storage {
     conn: Mutex<Connection>,
 }
@@ -459,6 +469,35 @@ impl Storage {
             new: comparison.new.len(),
             new_findings,
         })
+    }
+
+    pub fn search_findings(&self, org: &str, query: &str) -> Result<Vec<FindingHit>, StorageError> {
+        let q = query.to_lowercase();
+        let repos = self.list_repos(org)?;
+        let mut hits = Vec::new();
+        for r in repos {
+            let reports = self.list_reports(org, &r.name)?;
+            if let Some(latest) = reports.first() {
+                for f in &latest.report.findings {
+                    let haystack = format!(
+                        "{} {} {} {}",
+                        f.file_path, f.primitive, f.code_snippet, f.nist_replacement
+                    )
+                    .to_lowercase();
+                    if q.is_empty() || haystack.contains(&q) {
+                        hits.push(FindingHit {
+                            repo: r.name.clone(),
+                            file_path: f.file_path.clone(),
+                            line_start: f.line_start,
+                            primitive: f.primitive.clone(),
+                            risk: f.risk.as_str().to_string(),
+                            nist_replacement: f.nist_replacement.clone(),
+                        });
+                    }
+                }
+            }
+        }
+        Ok(hits)
     }
 
     pub fn timeline(&self, org: &str, repo: &str) -> Result<Vec<TimelinePoint>, StorageError> {
