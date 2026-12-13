@@ -702,8 +702,10 @@ impl Storage {
         org: &str,
         repo: &str,
     ) -> Result<WorkflowTemplate, StorageError> {
-        let _ = (org, repo);
-        let yaml = r#"name: pqc-guard remediation
+        let items = self.remediation_plan(org, repo).unwrap_or_default();
+        let count = items.len();
+        let yaml = format!(
+            r#"name: pqc-guard remediation
 on:
   schedule:
     - cron: '0 0 * * 1'
@@ -711,17 +713,32 @@ on:
 jobs:
   remediate:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - name: Run pqc-guard
         uses: bigwalkdoe/pqc-guard@main
         with:
           path: .
           fail-on: never
-      - name: Open remediation PR
-        run: echo 'Automated PQC remediation PR (scaffold)'
-"#
-        .to_string();
+          output: pqc-report.json
+      - name: Open remediation PR ({count} findings)
+        env:
+          GH_TOKEN: ${{{{ secrets.GITHUB_TOKEN }}}}
+        run: |
+          gh pr create --title "PQC remediation: {count} findings in {repo}" --body-file <(cat <<'EOF'
+          ## Post-quantum remediation
+
+          Automated by pqc-guard. Findings: {count}.
+          EOF
+          ) || true
+"#,
+            count = count,
+            repo = repo
+        );
+        let _ = (org,);
         Ok(WorkflowTemplate {
             repo: repo.to_string(),
             workflow: yaml,
