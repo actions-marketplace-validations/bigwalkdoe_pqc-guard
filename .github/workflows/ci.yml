@@ -46,9 +46,9 @@ jobs:
 
       - name: Generate export fixtures
         run: |
-          cargo run --quiet -- scan tests/fixtures/go --format sarif --output /tmp/pqc.sarif
-          cargo run --quiet -- scan tests/fixtures/go --format cyclonedx --output /tmp/pqc.cbom.json
-          cargo run --quiet -- scan tests/fixtures/go --format json --output /tmp/pqc.json
+          cargo run --quiet --bin pqc-guard -- scan tests/fixtures/go --format sarif --output /tmp/pqc.sarif
+          cargo run --quiet --bin pqc-guard -- scan tests/fixtures/go --format cyclonedx --output /tmp/pqc.cbom.json
+          cargo run --quiet --bin pqc-guard -- scan tests/fixtures/go --format json --output /tmp/pqc.json
 
       - name: Verify pinned schema digests
         run: ./scripts/verify-schema-hashes.sh
