@@ -270,6 +270,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/orgs/:org", delete(delete_org))
         .route("/api/stats", get(stats))
         .route("/api/compare", get(compare_repos))
+        .route("/api/top-findings", get(top_findings))
         .route("/api/health", get(detailed_health))
         .route("/api/findings", get(search_findings))
         .route("/api/repos/:repo/reports", get(list_reports))
@@ -365,6 +366,29 @@ async fn detailed_health(
         "storage": storage_ok,
         "version": env!("CARGO_PKG_VERSION"),
     })))
+}
+
+#[derive(Deserialize)]
+struct TopQuery {
+    org: Option<String>,
+    limit: Option<usize>,
+}
+
+async fn top_findings(
+    State(state): State<AppState>,
+    Query(q): Query<TopQuery>,
+    headers: axum::http::HeaderMap,
+) -> Result<Json<Vec<crate::dashboard::TopFinding>>, StatusCode> {
+    check_auth(&state, &headers)?;
+    let org = authenticated_org(&state, &headers)?
+        .or(q.org)
+        .unwrap_or_else(|| "default".to_string());
+    let limit = q.limit.unwrap_or(20);
+    state
+        .storage
+        .top_findings(&org, limit)
+        .map(Json)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
 }
 
 async fn compare_repos(

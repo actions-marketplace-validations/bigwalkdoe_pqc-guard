@@ -122,6 +122,16 @@ pub struct PrimitiveCount {
     pub count: usize,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TopFinding {
+    pub repo: String,
+    pub file_path: String,
+    pub line_start: usize,
+    pub primitive: String,
+    pub risk: String,
+    pub nist_replacement: String,
+}
+
 pub struct Storage {
     conn: Mutex<Connection>,
 }
@@ -729,6 +739,30 @@ jobs:
                 count: v,
             })
             .collect())
+    }
+
+    pub fn top_findings(&self, org: &str, limit: usize) -> Result<Vec<TopFinding>, StorageError> {
+        let repos = self.list_repos(org)?;
+        let mut all = Vec::new();
+        for r in repos {
+            let reports = self.list_reports(org, &r.name)?;
+            if let Some(latest) = reports.first() {
+                for f in &latest.report.findings {
+                    all.push(TopFinding {
+                        repo: r.name.clone(),
+                        file_path: f.file_path.clone(),
+                        line_start: f.line_start,
+                        primitive: f.primitive.clone(),
+                        risk: f.risk.as_str().to_string(),
+                        nist_replacement: f.nist_replacement.clone(),
+                    });
+                }
+            }
+        }
+        // critical first
+        all.sort_by(|a, b| b.risk.cmp(&a.risk));
+        all.truncate(limit);
+        Ok(all)
     }
 
     pub fn timeline(&self, org: &str, repo: &str) -> Result<Vec<TimelinePoint>, StorageError> {
