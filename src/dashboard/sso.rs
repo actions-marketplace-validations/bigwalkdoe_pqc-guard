@@ -278,6 +278,48 @@ fn extract_name_id(xml: &str) -> Option<String> {
     Some(xml[content_start..content_end].trim().to_string())
 }
 
+pub async fn saml_login(
+    State(state): State<AppState>,
+    Query(q): Query<OidcLoginQuery>,
+) -> Result<axum::response::Redirect, StatusCode> {
+    let org = q.org.as_deref().unwrap_or("default");
+    let cfg = state
+        .storage
+        .get_saml_config(org)
+        .map_err(|_| StatusCode::NOT_FOUND)?;
+    let id = format!("_{}", uuid::Uuid::new_v4());
+    let now = chrono::Utc::now().to_rfc3339();
+    let authn = format!(
+        r#"<samlp:AuthnRequest xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" ID="{}" Version="2.0" IssueInstant="{}" Destination="{}" AssertionConsumerServiceURL="{}"><saml:Issuer>{}</saml:Issuer></samlp:AuthnRequest>"#,
+        id, now, cfg.idp_sso_url, cfg.sp_entity_id, cfg.sp_entity_id
+    );
+    // deflate + base64
+    use flate2::Compression;
+    use flate2::write::DeflateEncoder;
+    use std::io::Write;
+    let mut e = DeflateEncoder::new(Vec::new(), Compression::default());
+    e.write_all(authn.as_bytes())
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let compressed = e.finish().map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let encoded = base64::engine::general_purpose::STANDARD.encode(compressed);
+    let url = format!(
+        "{}?SAMLRequest={}&RelayState={}",
+        cfg.idp_sso_url,
+        urlencoding(&encoded),
+        org
+    );
+    Ok(axum::response::Redirect::temporary(&url))
+}
+
+fn urlencoding(s: &str) -> String {
+    s.chars()
+        .map(|c| match c {
+            'A'..='Z' | 'a'..='z' | '0'..='9' | '-' | '_' | '.' | '~' => c.to_string(),
+            _ => format!("%{:02X}", c as u32),
+        })
+        .collect()
+}
+
 /// Generate basic SAML SP metadata from a stored config.
 pub async fn saml_metadata(
     State(state): State<AppState>,
@@ -308,6 +350,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/sso/configure", post(configure_sso))
         .route("/api/sso/config", get(get_sso_config_handler))
         .route("/api/sso/saml/metadata", get(saml_metadata))
+        .route("/api/sso/saml/login", get(saml_login))
         .route("/api/sso/saml/acs", post(saml_acs))
         .route("/api/sso/saml/verify", post(saml_verify))
         .route("/api/sso/saml/configure", post(configure_saml))

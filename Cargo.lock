@@ -1716,6 +1716,7 @@ dependencies = [
  "base64 0.23.1",
  "chrono",
  "clap",
+ "flate2",
  "ignore",
  "openssl",
  "rayon",
