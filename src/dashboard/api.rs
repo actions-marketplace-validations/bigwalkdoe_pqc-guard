@@ -247,6 +247,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/alerts", get(list_alerts))
         .route("/api/version", get(version_info))
         .route("/api/webhook/test", post(test_webhook))
+        .route("/api/config", get(dashboard_config))
         .route("/api/findings", get(search_findings))
         .route("/api/repos/:repo/reports", get(list_reports))
         .route("/api/repos/:repo", delete(delete_repo))
@@ -307,6 +308,22 @@ async fn search_findings(
         .search_findings(&org, &query)
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(Json(hits))
+}
+
+async fn dashboard_config(
+    State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
+) -> Result<Json<serde_json::Value>, StatusCode> {
+    check_auth(&state, &headers)?;
+    require_admin(&state, &headers)?;
+    Ok(Json(serde_json::json!({
+        "auth_required": state.auth_required,
+        "secure_cookies": state.secure_cookies,
+        "tenant_count": state.tenants.len(),
+        "webhook_configured": state.webhook_url.is_some(),
+        "audit_log_configured": state.audit_log.is_some(),
+        "sso_states_pending": state.sso_states.lock().unwrap().len(),
+    })))
 }
 
 async fn test_webhook(
