@@ -110,3 +110,30 @@ fn uuid5(name: &str) -> String {
     use uuid::Uuid;
     Uuid::new_v5(&Uuid::NAMESPACE_URL, name.as_bytes()).to_string()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn detects_elf_magic_without_reading_whole_file() {
+        let path = std::env::temp_dir().join("pqc-guard-elf-magic.bin");
+        let mut f = std::fs::File::create(&path).unwrap();
+        f.write_all(&[0x7f, b'E', b'L', b'F', 0, 0, 0, 0]).unwrap();
+        drop(f);
+        assert!(is_binary(&path));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn oversized_binary_is_skipped() {
+        let path = std::env::temp_dir().join("pqc-guard-oversized.bin");
+        std::fs::write(&path, vec![0u8; 1024]).unwrap();
+        unsafe { std::env::set_var("PQC_GUARD_MAX_BINARY_BYTES", "16") };
+        assert!(!is_binary(&path));
+        assert!(scan_binary(Path::new("/"), &path).is_empty());
+        unsafe { std::env::remove_var("PQC_GUARD_MAX_BINARY_BYTES") };
+        let _ = std::fs::remove_file(&path);
+    }
+}
