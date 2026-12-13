@@ -58,6 +58,11 @@ pub struct AppState {
 }
 
 #[derive(Deserialize)]
+pub struct BatchIngestBody {
+    pub reports: Vec<IngestBody>,
+}
+
+#[derive(Deserialize)]
 pub struct IngestBody {
     pub org: Option<String>,
     pub repo: String,
@@ -255,6 +260,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/repos/:repo/drift", get(drift))
         .route("/api/repos/:repo/timeline", get(timeline))
         .route("/api/reports", post(ingest))
+        .route("/api/reports/batch", post(ingest_batch))
         .merge(billing::router())
         .merge(sso::router())
         .merge(paystack::router())
@@ -533,6 +539,27 @@ async fn timeline(
         .timeline(&org, &repo)
         .map(Json)
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
+}
+
+async fn ingest_batch(
+    State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
+    Json(body): Json<BatchIngestBody>,
+) -> Result<StatusCode, StatusCode> {
+    check_auth(&state, &headers)?;
+    require_admin(&state, &headers)?;
+    let auth_org = authenticated_org(&state, &headers)?;
+    for r in body.reports {
+        let org = auth_org
+            .as_deref()
+            .or(r.org.as_deref())
+            .unwrap_or("default");
+        let _ =
+            state
+                .storage
+                .insert_report(org, &r.repo, &r.commit, r.branch.as_deref(), &r.report);
+    }
+    Ok(StatusCode::CREATED)
 }
 
 async fn ingest(
