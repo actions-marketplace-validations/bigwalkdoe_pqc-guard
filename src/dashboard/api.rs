@@ -264,6 +264,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/webhook/test", post(test_webhook))
         .route("/api/config", get(dashboard_config))
         .route("/api/orgs", get(list_orgs))
+        .route("/api/orgs/:org", delete(delete_org))
         .route("/api/stats", get(stats))
         .route("/api/health", get(detailed_health))
         .route("/api/findings", get(search_findings))
@@ -358,6 +359,21 @@ async fn stats(
     Ok(Json(
         serde_json::json!({"orgs": orgs, "repos": repos, "reports": reports}),
     ))
+}
+
+async fn delete_org(
+    State(state): State<AppState>,
+    Path(org): Path<String>,
+    headers: axum::http::HeaderMap,
+) -> Result<StatusCode, StatusCode> {
+    check_auth(&state, &headers)?;
+    require_admin(&state, &headers)?;
+    authorize_org(&state, &headers, &org)?;
+    state
+        .storage
+        .delete_org(&org)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn list_orgs(
