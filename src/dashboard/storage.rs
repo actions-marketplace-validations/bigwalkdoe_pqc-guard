@@ -94,6 +94,15 @@ pub struct RemediationItem {
     pub recommended_crate_or_pkg: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SamlConfig {
+    pub org: String,
+    pub idp_entity_id: String,
+    pub idp_sso_url: String,
+    pub sp_entity_id: String,
+    pub certificate: String,
+}
+
 pub struct Storage {
     conn: Mutex<Connection>,
 }
@@ -217,6 +226,13 @@ impl Storage {
                 scanned_at TEXT NOT NULL,
                 report_json TEXT NOT NULL,
                 UNIQUE(org, repo, commit_sha)
+             );
+             CREATE TABLE IF NOT EXISTS saml_configs (
+                org TEXT PRIMARY KEY,
+                idp_entity_id TEXT NOT NULL,
+                idp_sso_url TEXT NOT NULL,
+                sp_entity_id TEXT NOT NULL,
+                certificate TEXT NOT NULL
              );
              CREATE TABLE IF NOT EXISTS sso_configs (
                 org TEXT PRIMARY KEY,
@@ -373,6 +389,30 @@ impl Storage {
             })
         })?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    pub fn save_saml_config(&self, cfg: &SamlConfig) -> Result<(), StorageError> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT OR REPLACE INTO saml_configs(org, idp_entity_id, idp_sso_url, sp_entity_id, certificate) VALUES (?1,?2,?3,?4,?5)",
+            params![cfg.org, cfg.idp_entity_id, cfg.idp_sso_url, cfg.sp_entity_id, cfg.certificate],
+        )?;
+        Ok(())
+    }
+
+    pub fn get_saml_config(&self, org: &str) -> Result<SamlConfig, StorageError> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare("SELECT org, idp_entity_id, idp_sso_url, sp_entity_id, certificate FROM saml_configs WHERE org = ?1")?;
+        let cfg = stmt.query_row(params![org], |r| {
+            Ok(SamlConfig {
+                org: r.get(0)?,
+                idp_entity_id: r.get(1)?,
+                idp_sso_url: r.get(2)?,
+                sp_entity_id: r.get(3)?,
+                certificate: r.get(4)?,
+            })
+        })?;
+        Ok(cfg)
     }
 
     pub fn set_org_tier(&self, org: &str, tier: &str) -> Result<(), StorageError> {
