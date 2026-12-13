@@ -77,7 +77,15 @@ async function loadOverview() {
   const d = await r.json();
   const el = document.getElementById('overview');
   if (!el) return;
-  const bars = d.repos.map(r => `<div style="margin:4px 0;cursor:pointer" onclick="document.getElementById('repo').value='${r.name}';loadDrift();loadTrend()"><span style="display:inline-block;width:120px">${r.name}</span><span style="display:inline-block;background:#c00;height:10px;width:${Math.min(r.total*4,200)}px"></span> ${r.total} (${r.critical} crit, last: ${r.last_scanned_at||'never'})</div>`).join('');
+  const bars = d.repos.map(r => `<div style="margin:4px 0;cursor:pointer" onclick="drillDown('${r.name}')"><span style="display:inline-block;width:120px">${r.name}</span><span style="display:inline-block;background:#c00;height:10px;width:${Math.min(r.total*4,200)}px"></span> ${r.total} (${r.critical} crit, last: ${r.last_scanned_at||'never'})</div>`).join('');
+  window.drillDown = async (repo) => {
+    document.getElementById('repo').value = repo;
+    document.getElementById('trendrepo').value = repo;
+    loadDrift(); loadTrend();
+    const r = await fetch('/api/repos/' + encodeURIComponent(repo) + '/findings');
+    const items = await r.json();
+    document.getElementById('overview').innerHTML = `<div style="font-weight:bold;margin-bottom:6px">${d.org}: ${d.repo_count} repos, ${d.total_findings} findings (${d.critical} critical, ${d.moderate} moderate)</div>${bars}<hr><b>${repo} findings:</b>` + items.map(i=>`<div>${i.file_path}:${i.line_start} ${i.primitive} (${i.risk})</div>`).join('');
+  };
   el.innerHTML = `<div style="font-weight:bold;margin-bottom:6px">${d.org}: ${d.repo_count} repos, ${d.total_findings} findings (${d.critical} critical, ${d.moderate} moderate)</div>${bars}`;
 }
 async function loadRepos() {
