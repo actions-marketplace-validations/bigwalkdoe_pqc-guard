@@ -29,7 +29,7 @@
 
 <div class="card">
   <h2>Repositories</h2>
-  <table id="repos"><thead><tr><th>Repo</th><th>Latest commit</th><th>Findings</th><th>Critical</th><th>Moderate</th><th>Reports</th></tr></thead><tbody></tbody></table>
+  <table id="repos"><thead><tr><th>Repo</th><th>Health</th><th>Latest commit</th><th>Last scanned</th><th>Findings</th><th>Critical</th><th>Moderate</th><th>Reports</th></tr></thead><tbody></tbody></table>
 <button onclick="window.location='/api/export?org='+encodeURIComponent((document.getElementById('org')&&document.getElementById('org').value)||'default')">Export compliance report</button>
 </div>
 
@@ -96,7 +96,10 @@ const r = await fetch('/api/repos?org=' + encodeURIComponent(org));
   tbody.innerHTML = '';
   for (const repo of repos) {
     const tr = document.createElement('tr');
-    tr.innerHTML = `<td>${repo.name}</td><td>${repo.latest_commit || ''}</td><td>${repo.last_scanned_at || ''}</td><td>${repo.total}</td><td>${repo.critical}</td><td>${repo.moderate}</td><td>${repo.report_count}</td>`;
+    const health = repo.critical > 0 ? 'critical' : (repo.total > 0 ? 'review' : 'clean');
+     tr.style.cursor = 'pointer';
+     tr.onclick = () => { document.getElementById('repo').value = repo.name; document.getElementById('trendrepo').value = repo.name; loadDrift(); loadTrend(); };
+     tr.innerHTML = `<td>${repo.name}</td><td>${health}</td><td>${repo.latest_commit || ''}</td><td>${repo.last_scanned_at || ''}</td><td>${repo.total}</td><td>${repo.critical}</td><td>${repo.moderate}</td><td>${repo.report_count}</td>`;
     tbody.appendChild(tr);
   }
 }
