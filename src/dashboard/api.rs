@@ -248,6 +248,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/version", get(version_info))
         .route("/api/webhook/test", post(test_webhook))
         .route("/api/config", get(dashboard_config))
+        .route("/api/health", get(detailed_health))
         .route("/api/findings", get(search_findings))
         .route("/api/repos/:repo/reports", get(list_reports))
         .route("/api/repos/:repo", delete(delete_repo))
@@ -308,6 +309,19 @@ async fn search_findings(
         .search_findings(&org, &query)
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(Json(hits))
+}
+
+async fn detailed_health(
+    State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
+) -> Result<Json<serde_json::Value>, StatusCode> {
+    check_auth(&state, &headers)?;
+    let storage_ok = state.storage.list_repos("default").is_ok();
+    Ok(Json(serde_json::json!({
+        "status": if storage_ok { "ok" } else { "degraded" },
+        "storage": storage_ok,
+        "version": env!("CARGO_PKG_VERSION"),
+    })))
 }
 
 async fn dashboard_config(
