@@ -271,6 +271,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/health", get(detailed_health))
         .route("/api/findings", get(search_findings))
         .route("/api/repos/:repo/reports", get(list_reports))
+        .route("/api/repos/:repo/reports/:id", get(get_report))
         .route("/api/repos/:repo", delete(delete_repo))
         .route("/api/repos/:repo/drift", get(drift))
         .route("/api/repos/:repo/timeline", get(timeline))
@@ -596,6 +597,27 @@ async fn delete_repo(
         .delete_repo(&org, &repo)
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn get_report(
+    State(state): State<AppState>,
+    Path((repo, id)): Path<(String, i64)>,
+    Query(q): Query<OrgQuery>,
+    headers: axum::http::HeaderMap,
+) -> Result<Json<crate::dashboard::ReportRow>, StatusCode> {
+    check_auth(&state, &headers)?;
+    let org = authenticated_org(&state, &headers)?
+        .or(q.org)
+        .unwrap_or_else(|| "default".to_string());
+    let reports = state
+        .storage
+        .list_reports(&org, &repo)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    reports
+        .into_iter()
+        .find(|r| r.id == id)
+        .map(Json)
+        .ok_or(StatusCode::NOT_FOUND)
 }
 
 async fn list_reports(
