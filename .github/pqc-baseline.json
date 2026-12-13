@@ -1,7 +1,7 @@
 {
   "root": ".",
-  "files_scanned": 60,
-  "files_skipped": 0,
+  "files_scanned": 128,
+  "files_skipped": 2,
   "findings": [
     {
       "id": "af794694-4353-538e-83c2-3df0e2b9d7d9",
@@ -34,6 +34,54 @@
       "code_snippet": "rustls",
       "nist_replacement": "Review transitive dependency for PQC readiness",
       "recommended_crate_or_pkg": "rustls"
+    },
+    {
+      "id": "45754ee8-972c-5649-a4a3-732236580381",
+      "fingerprint": "48ebd2c5-4d56-5551-8c0a-2aceaa21afbb",
+      "rule_id": "secret-aws-access-key",
+      "file_path": "src/scanner/secrets.rs",
+      "line_start": 156,
+      "line_end": 156,
+      "language": "secrets",
+      "primitive": "AWS Access Key ID",
+      "bits": null,
+      "curve": null,
+      "risk": "critical",
+      "code_snippet": "[REDACTED]",
+      "nist_replacement": "Remove secret from source; use environment variables or a secret manager (Vault, AWS Secrets Manager).",
+      "recommended_crate_or_pkg": "dotenv / vault"
+    },
+    {
+      "id": "efb03b0e-dd44-5622-84ed-7424284d1d81",
+      "fingerprint": "3f79baa1-4851-5f1c-9578-a0011423d6d1",
+      "rule_id": "secret-aws-access-key",
+      "file_path": "src/scanner/secrets.rs",
+      "line_start": 156,
+      "line_end": 156,
+      "language": "secrets",
+      "primitive": "AWS Access Key ID",
+      "bits": null,
+      "curve": null,
+      "risk": "critical",
+      "code_snippet": "[REDACTED]",
+      "nist_replacement": "Remove secret from source; use environment variables or a secret manager (Vault, AWS Secrets Manager).",
+      "recommended_crate_or_pkg": "dotenv / vault"
+    },
+    {
+      "id": "f1e712e5-3bcf-55bd-b64b-44718858b4f8",
+      "fingerprint": "02cfc9f5-4fb7-58c6-b0d7-890eba12bbbc",
+      "rule_id": "secret-github-token",
+      "file_path": "src/scanner/secrets.rs",
+      "line_start": 165,
+      "line_end": 165,
+      "language": "secrets",
+      "primitive": "GitHub Personal Access Token",
+      "bits": null,
+      "curve": null,
+      "risk": "critical",
+      "code_snippet": "[REDACTED]",
+      "nist_replacement": "Remove secret from source; use environment variables or a secret manager (Vault, AWS Secrets Manager).",
+      "recommended_crate_or_pkg": "dotenv / vault"
     },
     {
       "id": "c34b155e-7dfb-5b4e-a34d-ed78fe1345ed",
@@ -706,12 +754,79 @@
       "code_snippet": "    let _ = ring::signature::EcdsaKeyPair::generate_pkcs8(&ring::signature::ECDSA_P256_SHA256_FIXED_SIGNING, rng);\n}",
       "nist_replacement": "ML-DSA-65 (FIPS 204)",
       "recommended_crate_or_pkg": "ml-dsa"
+    },
+    {
+      "id": "0ce99e0c-9ddf-556b-8411-cc1026cb66bf",
+      "fingerprint": "87fc2425-be3b-5686-aa21-c65d5beb9473",
+      "rule_id": "secret-github-token",
+      "file_path": "tests/secret_leakage.rs",
+      "line_start": 5,
+      "line_end": 5,
+      "language": "secrets",
+      "primitive": "GitHub Personal Access Token",
+      "bits": null,
+      "curve": null,
+      "risk": "critical",
+      "code_snippet": "[REDACTED]",
+      "nist_replacement": "Remove secret from source; use environment variables or a secret manager (Vault, AWS Secrets Manager).",
+      "recommended_crate_or_pkg": "dotenv / vault"
+    },
+    {
+      "id": "56372e82-0144-5be0-981e-6e71636e64b4",
+      "fingerprint": "85507593-8f8b-5856-8963-112407d1dee6",
+      "rule_id": "secret-github-token",
+      "file_path": "tests/secret_leakage.rs",
+      "line_start": 55,
+      "line_end": 55,
+      "language": "secrets",
+      "primitive": "GitHub Personal Access Token",
+      "bits": null,
+      "curve": null,
+      "risk": "critical",
+      "code_snippet": "[REDACTED]",
+      "nist_replacement": "Remove secret from source; use environment variables or a secret manager (Vault, AWS Secrets Manager).",
+      "recommended_crate_or_pkg": "dotenv / vault"
+    },
+    {
+      "id": "f73af797-f7f7-5c12-8585-f822fe4eeefa",
+      "fingerprint": "d30e81cc-9aca-5a46-b69b-594f22da2e1e",
+      "rule_id": "secret-github-token",
+      "file_path": "tests/secret_leakage.rs",
+      "line_start": 74,
+      "line_end": 74,
+      "language": "secrets",
+      "primitive": "GitHub Personal Access Token",
+      "bits": null,
+      "curve": null,
+      "risk": "critical",
+      "code_snippet": "[REDACTED]",
+      "nist_replacement": "Remove secret from source; use environment variables or a secret manager (Vault, AWS Secrets Manager).",
+      "recommended_crate_or_pkg": "dotenv / vault"
+    },
+    {
+      "id": "72cf0f28-2c8d-51b4-9d11-e5ffc96ca56a",
+      "fingerprint": "3591ec2f-4714-5475-87c2-7f4681e09abc",
+      "rule_id": "secret-github-token",
+      "file_path": "tests/walker.rs",
+      "line_start": 166,
+      "line_end": 166,
+      "language": "secrets",
+      "primitive": "GitHub Personal Access Token",
+      "bits": null,
+      "curve": null,
+      "risk": "critical",
+      "code_snippet": "[REDACTED]",
+      "nist_replacement": "Remove secret from source; use environment variables or a secret manager (Vault, AWS Secrets Manager).",
+      "recommended_crate_or_pkg": "dotenv / vault"
     }
   ],
-  "warnings": [],
+  "warnings": [
+    "docs/demo.gif: skipped (invalid UTF-8: invalid utf-8 sequence of 1 bytes from index 6)",
+    "docs/demo.mp4: skipped (invalid UTF-8: invalid utf-8 sequence of 1 bytes from index 63)"
+  ],
   "counts": {
-    "total": 44,
-    "critical": 34,
+    "total": 51,
+    "critical": 41,
     "moderate": 10,
     "by_language": {
       "cert": 3,
@@ -720,7 +835,9 @@
       "go": 11,
       "java": 4,
       "python": 10,
-      "rust": 12
+      "rust": 12,
+      "secrets": 7
     }
-  }
+  },
+  "partial": false
 }
