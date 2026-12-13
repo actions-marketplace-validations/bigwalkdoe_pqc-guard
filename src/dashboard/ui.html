@@ -78,7 +78,7 @@ const r = await fetch('/api/repos?org=' + encodeURIComponent(org));
   tbody.innerHTML = '';
   for (const repo of repos) {
     const tr = document.createElement('tr');
-    tr.innerHTML = `<td>${repo.name}</td><td>${repo.latest_commit || ''}</td><td>${repo.total}</td><td>${repo.critical}</td><td>${repo.moderate}</td><td>${repo.report_count}</td>`;
+    tr.innerHTML = `<td>${repo.name}</td><td>${repo.latest_commit || ''}</td><td>${repo.last_scanned_at || ''}</td><td>${repo.total}</td><td>${repo.critical}</td><td>${repo.moderate}</td><td>${repo.report_count}</td>`;
     tbody.appendChild(tr);
   }
 }

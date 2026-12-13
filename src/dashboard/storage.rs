@@ -31,6 +31,7 @@ pub struct RepoSummary {
     pub org: String,
     pub name: String,
     pub latest_commit: Option<String>,
+    pub last_scanned_at: Option<String>,
     pub total: usize,
     pub critical: usize,
     pub moderate: usize,
@@ -70,7 +71,14 @@ pub struct Storage {
     conn: Mutex<Connection>,
 }
 
-type RepoRow = (String, String, Option<String>, Option<String>, i64);
+type RepoRow = (
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    i64,
+);
 
 impl Storage {
     pub fn open(path: &str) -> Result<Self, StorageError> {
@@ -245,6 +253,7 @@ impl Storage {
         let mut stmt = conn.prepare(
             "SELECT r.name, r.org,
                     (SELECT commit_sha FROM reports WHERE repo = r.name AND org = r.org ORDER BY id DESC LIMIT 1),
+                    (SELECT scanned_at FROM reports WHERE repo = r.name AND org = r.org ORDER BY id DESC LIMIT 1),
                     (SELECT report_json FROM reports WHERE repo = r.name AND org = r.org ORDER BY id DESC LIMIT 1),
                     (SELECT COUNT(*) FROM reports WHERE repo = r.name AND org = r.org)
              FROM repos r WHERE r.org = ?1 ORDER BY r.name",
@@ -257,12 +266,13 @@ impl Storage {
                     row.get(2)?,
                     row.get(3)?,
                     row.get(4)?,
+                    row.get(5)?,
                 ))
             })?
             .collect::<Result<Vec<_>, _>>()?;
         let mut out = Vec::new();
         for r in rows {
-            let (name, org, latest_commit, report_json, count) = r;
+            let (name, org, latest_commit, last_scanned_at, report_json, count) = r;
             let (total, critical, moderate) = match report_json {
                 Some(j) => serde_json::from_str::<ScanReport>(&j)
                     .map(|rep| (rep.counts.total, rep.counts.critical, rep.counts.moderate))
@@ -273,6 +283,7 @@ impl Storage {
                 org,
                 name,
                 latest_commit,
+                last_scanned_at,
                 total,
                 critical,
                 moderate,
