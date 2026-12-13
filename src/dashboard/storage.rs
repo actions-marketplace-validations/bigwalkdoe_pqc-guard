@@ -84,6 +84,16 @@ pub struct OrgInfo {
     pub created_at: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RemediationItem {
+    pub file_path: String,
+    pub line_start: usize,
+    pub primitive: String,
+    pub risk: String,
+    pub nist_replacement: String,
+    pub recommended_crate_or_pkg: String,
+}
+
 pub struct Storage {
     conn: Mutex<Connection>,
 }
@@ -526,6 +536,30 @@ impl Storage {
             }
         }
         Ok(hits)
+    }
+
+    pub fn remediation_plan(
+        &self,
+        org: &str,
+        repo: &str,
+    ) -> Result<Vec<RemediationItem>, StorageError> {
+        let reports = self.list_reports(org, repo)?;
+        let latest = reports
+            .first()
+            .ok_or_else(|| StorageError::NotFound("no reports".into()))?;
+        Ok(latest
+            .report
+            .findings
+            .iter()
+            .map(|f| RemediationItem {
+                file_path: f.file_path.clone(),
+                line_start: f.line_start,
+                primitive: f.primitive.clone(),
+                risk: f.risk.as_str().to_string(),
+                nist_replacement: f.nist_replacement.clone(),
+                recommended_crate_or_pkg: f.recommended_crate_or_pkg.clone(),
+            })
+            .collect())
     }
 
     pub fn timeline(&self, org: &str, repo: &str) -> Result<Vec<TimelinePoint>, StorageError> {

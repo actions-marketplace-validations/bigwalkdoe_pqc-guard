@@ -261,6 +261,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/repos/:repo", delete(delete_repo))
         .route("/api/repos/:repo/drift", get(drift))
         .route("/api/repos/:repo/timeline", get(timeline))
+        .route("/api/repos/:repo/remediation", get(remediation_plan))
         .route("/api/reports", post(ingest))
         .route("/api/reports/batch", post(ingest_batch))
         .merge(billing::router())
@@ -546,6 +547,26 @@ async fn drift(
     state
         .storage
         .drift(&org, &repo, q.from, q.to)
+        .map(Json)
+        .map_err(|e| match e {
+            crate::dashboard::StorageError::NotFound(_) => StatusCode::NOT_FOUND,
+            _ => StatusCode::INTERNAL_SERVER_ERROR,
+        })
+}
+
+async fn remediation_plan(
+    State(state): State<AppState>,
+    Path(repo): Path<String>,
+    Query(q): Query<OrgQuery>,
+    headers: axum::http::HeaderMap,
+) -> Result<Json<Vec<crate::dashboard::RemediationItem>>, StatusCode> {
+    check_auth(&state, &headers)?;
+    let org = authenticated_org(&state, &headers)?
+        .or(q.org)
+        .unwrap_or_else(|| "default".to_string());
+    state
+        .storage
+        .remediation_plan(&org, &repo)
         .map(Json)
         .map_err(|e| match e {
             crate::dashboard::StorageError::NotFound(_) => StatusCode::NOT_FOUND,
