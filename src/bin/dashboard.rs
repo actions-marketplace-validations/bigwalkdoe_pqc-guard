@@ -38,9 +38,11 @@ async fn main() {
     if !addr.ip().is_loopback() && token.is_none() {
         eprintln!("WARN: starting on a non-loopback address without PQC_DASHBOARD_TOKEN; dashboard is unauthenticated.");
     }
+    let auth_required = !addr.ip().is_loopback() || token.is_some();
     let state = AppState {
         storage: std::sync::Arc::new(storage),
         token,
+        auth_required,
         webhook_url: cli.webhook_url,
         audit_log: cli.audit_log.clone(),
         rate: std::sync::Arc::new(std::sync::Mutex::new((0, std::time::Instant::now()))),

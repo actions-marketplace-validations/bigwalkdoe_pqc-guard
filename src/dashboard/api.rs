@@ -21,6 +21,7 @@ pub struct OrgQuery {
 pub struct AppState {
     pub storage: Arc<Storage>,
     pub token: Option<String>,
+    pub auth_required: bool,
     pub webhook_url: Option<String>,
     pub audit_log: Option<String>,
     pub rate: Arc<std::sync::Mutex<(u32, std::time::Instant)>>,
@@ -43,17 +44,23 @@ pub struct DriftQuery {
 }
 
 fn check_auth(state: &AppState, headers: &axum::http::HeaderMap) -> Result<(), StatusCode> {
-    let Some(token) = &state.token else {
+    if !state.auth_required {
         return Ok(());
+    }
+    let Some(token) = &state.token else {
+        // Fail closed: auth is required but no token was configured.
+        return Err(StatusCode::UNAUTHORIZED);
     };
+    if token.is_empty() {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
     let provided = headers
         .get(axum::http::header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "));
-    if provided == Some(token.as_str()) {
-        Ok(())
-    } else {
-        Err(StatusCode::UNAUTHORIZED)
+    match provided {
+        Some(p) if p == token.as_str() => Ok(()),
+        _ => Err(StatusCode::UNAUTHORIZED),
     }
 }
 
