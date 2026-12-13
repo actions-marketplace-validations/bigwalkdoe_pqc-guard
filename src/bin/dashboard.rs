@@ -59,6 +59,7 @@ async fn main() {
         token,
         auth_required,
         tenants: std::sync::Arc::new(tenants),
+        tenant_roles: std::sync::Arc::new(std::collections::HashMap::new()),
         secure_cookies: !addr.ip().is_loopback(),
         sso_states: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
         webhook_url: cli.webhook_url,
