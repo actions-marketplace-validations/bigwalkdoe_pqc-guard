@@ -164,5 +164,21 @@ async function onboard() {
   document.getElementById('onboardresult').textContent = JSON.stringify(d);
 }
 </script>
+<div class="card">
+  <h2>Findings search</h2>
+  <input id="q" placeholder="keyword or primitive" />
+  <button onclick="searchFindings()">Search</button>
+  <div id="findings" class="muted" style="margin-top:0.5rem;"></div>
+</div>
+<script>
+async function searchFindings() {
+  const org = (document.getElementById('org') && document.getElementById('org').value) || 'default';
+  const q = document.getElementById('q').value;
+  const r = await fetch('/api/findings?org=' + encodeURIComponent(org) + '&q=' + encodeURIComponent(q));
+  const items = await r.json();
+  document.getElementById('findings').innerHTML = items.map(i => `<div>${i.repo}: ${i.file_path}:${i.line_start} ${i.primitive} (${i.risk})</div>`).join('') || 'No matches';
+}
+</script>
+
 </body>
 </html>
