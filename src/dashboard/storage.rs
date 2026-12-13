@@ -116,6 +116,12 @@ pub struct WorkflowTemplate {
     pub workflow: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PrimitiveCount {
+    pub primitive: String,
+    pub count: usize,
+}
+
 pub struct Storage {
     conn: Mutex<Connection>,
 }
@@ -701,6 +707,28 @@ jobs:
             repo: repo.to_string(),
             workflow: yaml,
         })
+    }
+
+    pub fn primitive_counts(
+        &self,
+        org: &str,
+        repo: &str,
+    ) -> Result<Vec<PrimitiveCount>, StorageError> {
+        let reports = self.list_reports(org, repo)?;
+        let latest = reports
+            .first()
+            .ok_or_else(|| StorageError::NotFound("no reports".into()))?;
+        let mut map: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+        for f in &latest.report.findings {
+            *map.entry(f.primitive.clone()).or_insert(0) += 1;
+        }
+        Ok(map
+            .into_iter()
+            .map(|(k, v)| PrimitiveCount {
+                primitive: k,
+                count: v,
+            })
+            .collect())
     }
 
     pub fn timeline(&self, org: &str, repo: &str) -> Result<Vec<TimelinePoint>, StorageError> {

@@ -277,6 +277,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/repos/:repo/timeline", get(timeline))
         .route("/api/repos/:repo/remediation", get(remediation_plan))
         .route("/api/repos/:repo/findings", get(repo_findings))
+        .route("/api/repos/:repo/summary", get(repo_summary))
         .route("/api/repos/:repo/pr-template", get(pr_template))
         .route("/api/repos/:repo/workflow", get(workflow_template))
         .route("/api/reports", post(ingest))
@@ -687,6 +688,26 @@ async fn pr_template(
     state
         .storage
         .pr_template(&org, &repo)
+        .map(Json)
+        .map_err(|e| match e {
+            crate::dashboard::StorageError::NotFound(_) => StatusCode::NOT_FOUND,
+            _ => StatusCode::INTERNAL_SERVER_ERROR,
+        })
+}
+
+async fn repo_summary(
+    State(state): State<AppState>,
+    Path(repo): Path<String>,
+    Query(q): Query<OrgQuery>,
+    headers: axum::http::HeaderMap,
+) -> Result<Json<Vec<crate::dashboard::PrimitiveCount>>, StatusCode> {
+    check_auth(&state, &headers)?;
+    let org = authenticated_org(&state, &headers)?
+        .or(q.org)
+        .unwrap_or_else(|| "default".to_string());
+    state
+        .storage
+        .primitive_counts(&org, &repo)
         .map(Json)
         .map_err(|e| match e {
             crate::dashboard::StorageError::NotFound(_) => StatusCode::NOT_FOUND,
