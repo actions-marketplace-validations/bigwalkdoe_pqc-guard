@@ -84,8 +84,8 @@ The recipes are embedded from `playbooks/fips_203_mlkem.md` and `playbooks/fips_
 
 ### MCP Registry Listings
 
-- **Smithery:** `smithery install pqc-guard` (config: `smithery.yaml`)
-- **Docker:** `docker run --rm -i pqc-guard-mcp` (image built from `Dockerfile.mcp`)
+- **Smithery:** configuration file `smithery.yaml` is included; listings are not currently claimed.
+- **Docker:** build locally from `Dockerfile.mcp` (`docker build -f Dockerfile.mcp .`).
 - **Manual:** install binary + add to your MCP client config (see above)
 
 
@@ -143,7 +143,7 @@ cargo build --release --features dashboard
 pqc-guard dashboard ingest --url http://localhost:8080 --repo my-repo --commit $(git rev-parse HEAD) .
 ```
 
-Features: multi-tenant org scoping, drift tracking, trend charts, webhook alerts, SSO/SAML scaffolding, Stripe + Paystack billing, tier enforcement.
+Features: token-scoped org isolation, drift tracking, trend charts, optional webhook alerts, OIDC SSO (experimental), Paystack and Stripe billing, tier enforcement.
 
 ---
 

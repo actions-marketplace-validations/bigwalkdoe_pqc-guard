@@ -1,8 +1,8 @@
-use crate::dashboard::api::AppState;
+use crate::dashboard::api::{AppState, authorize_org};
 use axum::{
     Json, Router,
     extract::State,
-    http::StatusCode,
+    http::{HeaderMap, StatusCode},
     routing::{get, post},
 };
 use serde::{Deserialize, Serialize};
@@ -76,9 +76,11 @@ pub struct CheckoutResponse {
 
 /// Create a Stripe checkout session for upgrading an org.
 pub async fn create_checkout(
-    State(_state): State<AppState>,
+    State(state): State<AppState>,
+    headers: HeaderMap,
     Json(req): Json<CheckoutRequest>,
 ) -> Result<Json<CheckoutResponse>, StatusCode> {
+    authorize_org(&state, &headers, &req.org)?;
     let tier = Tier::from_str_value(&req.tier);
     if tier == Tier::Community {
         return Err(StatusCode::BAD_REQUEST);
@@ -137,60 +139,22 @@ fn price_id_for_tier(tier: Tier) -> &'static str {
     }
 }
 
-/// Stripe webhook payload (simplified).
-#[derive(Debug, Deserialize)]
-pub struct StripeWebhook {
-    #[serde(rename = "type")]
-    pub event_type: String,
-    pub data: StripeWebhookData,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct StripeWebhookData {
-    pub object: serde_json::Value,
-}
-
-/// Handle Stripe webhook events.
-pub async fn handle_webhook(State(state): State<AppState>, body: String) -> StatusCode {
-    let event: StripeWebhook = match serde_json::from_str(&body) {
-        Ok(e) => e,
-        Err(_) => return StatusCode::BAD_REQUEST,
-    };
-
-    match event.event_type.as_str() {
-        "checkout.session.completed" => {
-            let obj = &event.data.object;
-            let org = obj["metadata"]["org"].as_str().unwrap_or("default");
-            let tier = obj["metadata"]["tier"].as_str().unwrap_or("community");
-            let _ = state.storage.set_org_tier(org, tier);
-            println!("Org {} upgraded to {}", org, tier);
-        }
-        "customer.subscription.deleted" => {
-            let obj = &event.data.object;
-            let org = obj["metadata"]["org"].as_str().unwrap_or("default");
-            let _ = state.storage.set_org_tier(org, "community");
-            println!("Org {} downgraded to community", org);
-        }
-        _ => {}
-    }
-    StatusCode::OK
-}
-
 /// Get current tier for an org.
 pub async fn get_tier(
     State(state): State<AppState>,
+    headers: HeaderMap,
     axum::extract::Path(org): axum::extract::Path<String>,
-) -> Json<serde_json::Value> {
+) -> Result<Json<serde_json::Value>, StatusCode> {
+    authorize_org(&state, &headers, &org)?;
     let tier = state
         .storage
         .get_org_tier(&org)
         .unwrap_or_else(|_| "community".to_string());
-    Json(serde_json::json!({ "org": org, "tier": tier }))
+    Ok(Json(serde_json::json!({ "org": org, "tier": tier })))
 }
 
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/billing/checkout", post(create_checkout))
-        .route("/api/billing/webhook", post(handle_webhook))
         .route("/api/billing/tier/:org", get(get_tier))
 }

@@ -56,7 +56,8 @@ fn ignores_vendor_directories_and_unsupported_files() {
     fs::write(dir.join("notes.txt"), "rsa.GenerateKey(rand.Reader, 2048)").unwrap();
     let r = scan_directory(&dir).unwrap();
     assert!(r.findings.is_empty());
-    assert_eq!(r.files_scanned, 0);
+    // notes.txt is still read for secret scanning, but the vendored .go file is ignored.
+    assert_eq!(r.files_scanned, 1);
     fs::remove_dir_all(dir).unwrap();
 }
 
@@ -100,5 +101,78 @@ fn critical_filter_drops_moderate_and_recounts() {
     assert_eq!(c.counts.total, 1);
     assert_eq!(c.counts.critical, 1);
     assert_eq!(c.counts.moderate, 0);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn file_budget_stops_walk_and_marks_partial() {
+    use pqc_guard::scanner::{ScanLimits, scan_directory_with_limits};
+    let dir = tempdir("budget-files");
+    for name in ["a.go", "b.go", "c.go"] {
+        fs::write(
+            dir.join(name),
+            "package a\nfunc f(){ rsa.GenerateKey(rand.Reader, 2048) }\n",
+        )
+        .unwrap();
+    }
+    let limits = ScanLimits {
+        max_files: 1,
+        ..ScanLimits::default()
+    };
+    let r = scan_directory_with_limits(&dir, limits).unwrap();
+    assert!(r.partial, "{:?}", r.warnings);
+    assert_eq!(r.files_scanned, 1);
+    assert!(r.warnings.iter().any(|w| w.contains("file budget")));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn byte_budget_stops_walk_and_marks_partial() {
+    use pqc_guard::scanner::{ScanLimits, scan_directory_with_limits};
+    let dir = tempdir("budget-bytes");
+    fs::write(dir.join("a.go"), "package a\n".repeat(100)).unwrap();
+    fs::write(dir.join("b.go"), "package b\n".repeat(100)).unwrap();
+    let limits = ScanLimits {
+        max_total_bytes: 50,
+        ..ScanLimits::default()
+    };
+    let r = scan_directory_with_limits(&dir, limits).unwrap();
+    assert!(r.partial, "{:?}", r.warnings);
+    assert_eq!(r.files_scanned, 0);
+    assert!(r.warnings.iter().any(|w| w.contains("byte budget")));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn zero_runtime_budget_marks_partial() {
+    use pqc_guard::scanner::{ScanLimits, scan_directory_with_limits};
+    let dir = tempdir("budget-runtime");
+    fs::write(dir.join("a.go"), "package a\n").unwrap();
+    let limits = ScanLimits {
+        max_runtime: std::time::Duration::from_secs(0),
+        ..ScanLimits::default()
+    };
+    let r = scan_directory_with_limits(&dir, limits).unwrap();
+    assert!(r.partial);
+    assert!(r.warnings.iter().any(|w| w.contains("runtime budget")));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn secrets_in_supported_sources_are_detected_alongside_ast_findings() {
+    let dir = tempdir("secrets-source");
+    fs::write(
+        dir.join("a.py"),
+        "token = \"ghp_012345678901234567890123456789012345\"\n",
+    )
+    .unwrap();
+    let r = scan_directory(&dir).unwrap();
+    assert!(
+        r.findings
+            .iter()
+            .any(|f| f.rule_id == "secret-github-token"),
+        "{:?}",
+        r.findings
+    );
     fs::remove_dir_all(dir).unwrap();
 }

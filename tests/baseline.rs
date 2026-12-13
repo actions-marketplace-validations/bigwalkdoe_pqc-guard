@@ -28,6 +28,7 @@ fn report(findings: Vec<CryptoFinding>) -> ScanReport {
         root: "/repo".into(),
         files_scanned: 1,
         files_skipped: 0,
+        partial: false,
         findings,
         warnings: vec![],
         counts: Counts::default(),
@@ -114,4 +115,23 @@ fn load_baseline_rejects_invalid_json() {
 fn load_baseline_rejects_missing_file() {
     let error = load_baseline(Path::new("/definitely/not/here.json")).unwrap_err();
     assert!(matches!(error, BaselineError::Read { .. }), "{error:?}");
+}
+
+#[test]
+fn baseline_suppresses_only_the_matching_occurrence_rule_and_location() {
+    let baseline = report(vec![finding("secret-line1-offset0", "a.py", 1)]);
+    let current = report(vec![
+        finding("secret-line1-offset0", "a.py", 1),
+        finding("secret-line1-offset20", "a.py", 1),
+        finding("rsa-line1-offset0", "a.py", 1),
+    ]);
+    let comparison = compare(&current, &baseline);
+    assert_eq!(comparison.remaining.len(), 1);
+    assert_eq!(comparison.remaining[0].fingerprint, "secret-line1-offset0");
+    let new: Vec<_> = comparison
+        .new
+        .iter()
+        .map(|f| f.fingerprint.as_str())
+        .collect();
+    assert_eq!(new, vec!["rsa-line1-offset0", "secret-line1-offset20"]);
 }

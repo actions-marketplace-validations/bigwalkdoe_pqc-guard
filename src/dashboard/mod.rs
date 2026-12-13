@@ -1,5 +1,6 @@
 pub mod api;
 pub mod billing;
+pub mod config;
 pub mod paystack;
 pub mod sso;
 pub mod storage;

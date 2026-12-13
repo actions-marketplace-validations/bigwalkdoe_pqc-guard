@@ -1,5 +1,6 @@
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use ignore::WalkBuilder;
 use rayon::prelude::*;
@@ -47,20 +48,87 @@ pub struct ScanReport {
     pub findings: Vec<CryptoFinding>,
     pub warnings: Vec<String>,
     pub counts: Counts,
+    /// True when a configured resource budget stopped the scan early. The report still
+    /// contains every finding observed before the budget was reached.
+    #[serde(default)]
+    pub partial: bool,
+}
+
+/// Resource budgets applied while walking and scanning a directory.
+#[derive(Debug, Clone, Copy)]
+pub struct ScanLimits {
+    pub max_files: usize,
+    pub max_total_bytes: u64,
+    pub max_runtime: Duration,
+    pub max_binary_bytes: u64,
+}
+
+impl Default for ScanLimits {
+    fn default() -> Self {
+        Self {
+            max_files: 10_000,
+            max_total_bytes: 512 * 1024 * 1024,
+            max_runtime: Duration::from_secs(300),
+            max_binary_bytes: crate::scanner::binary::DEFAULT_MAX_BINARY_BYTES as u64,
+        }
+    }
+}
+
+impl ScanLimits {
+    pub fn from_env() -> Self {
+        let mut limits = Self::default();
+        if let Some(value) = env_usize("PQC_GUARD_MAX_FILES") {
+            limits.max_files = value;
+        }
+        if let Some(value) = env_u64("PQC_GUARD_MAX_TOTAL_BYTES") {
+            limits.max_total_bytes = value;
+        }
+        if let Some(value) = env_u64("PQC_GUARD_MAX_RUNTIME_SECS") {
+            limits.max_runtime = Duration::from_secs(value);
+        }
+        if let Some(value) = env_u64("PQC_GUARD_MAX_BINARY_BYTES") {
+            limits.max_binary_bytes = value;
+        }
+        limits
+    }
+}
+
+fn env_usize(name: &str) -> Option<usize> {
+    std::env::var(name).ok()?.parse().ok()
+}
+
+fn env_u64(name: &str) -> Option<u64> {
+    std::env::var(name).ok()?.parse().ok()
 }
 
 /// Walk `root`, parse every supported source file, and aggregate findings.
 pub fn scan_directory(root: &Path) -> Result<ScanReport, ScanError> {
+    scan_directory_with_limits(root, ScanLimits::from_env())
+}
+
+/// Walk `root` with explicit resource limits. The walk is single-pass and read-only; files that
+/// exceed limits are reported in `warnings` and counted in `files_skipped`.
+pub fn scan_directory_with_limits(
+    root: &Path,
+    limits: ScanLimits,
+) -> Result<ScanReport, ScanError> {
     let metadata = fs::metadata(root).map_err(|error| ScanError::Io(error.to_string()))?;
     if !metadata.is_dir() {
         return Err(ScanError::NotADirectory(root.display().to_string()));
     }
 
+    let started = Instant::now();
+    let deadline = started + limits.max_runtime;
     let mut warnings = Vec::new();
+    let mut partial = false;
     let mut files: Vec<PathBuf> = Vec::new();
+    let mut text_files: Vec<PathBuf> = Vec::new();
     let mut cert_files: Vec<PathBuf> = Vec::new();
     let mut dep_files: Vec<PathBuf> = Vec::new();
     let mut binary_files: Vec<PathBuf> = Vec::new();
+    let mut discovered = 0usize;
+    let mut discovered_bytes = 0u64;
+
     let walker = WalkBuilder::new(root)
         .standard_filters(true)
         .follow_links(false)
@@ -68,6 +136,14 @@ pub fn scan_directory(root: &Path) -> Result<ScanReport, ScanError> {
         .build();
 
     for entry in walker {
+        if Instant::now() >= deadline {
+            warnings.push(format!(
+                "scan stopped after {:?}: runtime budget reached",
+                limits.max_runtime
+            ));
+            partial = true;
+            break;
+        }
         match entry {
             Ok(entry) => {
                 let is_file = entry
@@ -77,28 +153,63 @@ pub fn scan_directory(root: &Path) -> Result<ScanReport, ScanError> {
                 if !is_file {
                     continue;
                 }
-                if Language::from_path(entry.path()).is_some() {
-                    files.push(entry.into_path());
-                } else if is_cert_file(entry.path()) {
-                    cert_files.push(entry.into_path());
-                } else if crate::scanner::deps::is_dep_file(entry.path()) {
-                    dep_files.push(entry.into_path());
-                } else if crate::scanner::binary::is_binary(entry.path()) {
-                    binary_files.push(entry.into_path());
+                let len = entry.metadata().map(|meta| meta.len()).unwrap_or(0);
+                if discovered >= limits.max_files {
+                    warnings.push(format!(
+                        "scan stopped after {} files: file budget reached",
+                        limits.max_files
+                    ));
+                    partial = true;
+                    break;
+                }
+                if discovered_bytes.saturating_add(len) > limits.max_total_bytes {
+                    warnings.push(format!(
+                        "scan stopped after {} bytes: aggregate byte budget reached",
+                        discovered_bytes
+                    ));
+                    partial = true;
+                    break;
+                }
+                discovered += 1;
+                discovered_bytes = discovered_bytes.saturating_add(len);
+                let path = entry.into_path();
+                if Language::from_path(&path).is_some() {
+                    files.push(path);
+                } else if is_cert_file(&path) {
+                    cert_files.push(path);
+                } else if crate::scanner::deps::is_dep_file(&path) {
+                    dep_files.push(path);
+                } else if crate::scanner::binary::is_binary(&path) {
+                    binary_files.push(path);
+                } else if len <= MAX_FILE_SIZE {
+                    text_files.push(path);
                 }
             }
             Err(error) => warnings.push(error.to_string()),
         }
     }
     files.sort();
+    text_files.sort();
     cert_files.sort();
     dep_files.sort();
     binary_files.sort();
 
-    let outcomes: Vec<FileOutcome> = files
-        .par_iter()
-        .map_init(Parser::new, |parser, path| scan_file(parser, root, path))
-        .collect();
+    // Bound worker concurrency to the number of CPUs (rayon's pool) and cap at 8 so a
+    // many-core host cannot open an unbounded number of files at once.
+    let threads = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1)
+        .min(8);
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(threads)
+        .build()
+        .map_err(|error| ScanError::Io(error.to_string()))?;
+    let outcomes: Vec<FileOutcome> = pool.install(|| {
+        files
+            .par_iter()
+            .map_init(Parser::new, |parser, path| scan_file(parser, root, path))
+            .collect()
+    });
 
     let mut findings = Vec::new();
     let mut files_scanned = 0;
@@ -131,14 +242,39 @@ pub fn scan_directory(root: &Path) -> Result<ScanReport, ScanError> {
         findings.extend(crate::scanner::deps::scan_dep_file(root, path));
         files_scanned += 1;
     }
-    for path in &binary_files {
-        findings.extend(crate::scanner::binary::scan_binary(root, path));
-        files_scanned += 1;
+    for path in &text_files {
+        let outcome = scan_text_file(root, path);
+        if outcome.skipped {
+            files_skipped += 1;
+        } else {
+            files_scanned += 1;
+        }
+        findings.extend(outcome.findings);
+        if let Some(warning) = outcome.warning {
+            warnings.push(warning);
+        }
     }
-    // Secret scanning (gitleaks-style) across all text files.
-    let secret_findings = crate::scanner::secrets::scan_directory_secrets(root);
-    files_scanned += secret_findings.len().min(1); // count as 1 if any
-    findings.extend(secret_findings);
+    for path in &binary_files {
+        match crate::scanner::binary::scan_binary(root, path, limits.max_binary_bytes) {
+            Ok(binary_findings) => {
+                findings.extend(binary_findings);
+                files_scanned += 1;
+            }
+            Err(reason) => {
+                let rel = relative_path(root, path);
+                warnings.push(format!("{rel}: skipped ({reason})"));
+                files_skipped += 1;
+            }
+        }
+    }
+
+    if Instant::now() > deadline {
+        warnings.push(format!(
+            "scan exceeded {:?} runtime budget; findings are partial",
+            limits.max_runtime
+        ));
+        partial = true;
+    }
 
     findings.sort_by(|a, b| {
         a.file_path
@@ -156,6 +292,7 @@ pub fn scan_directory(root: &Path) -> Result<ScanReport, ScanError> {
         findings,
         warnings,
         counts,
+        partial,
     })
 }
 
@@ -211,12 +348,48 @@ fn scan_file(parser: &mut Parser, root: &Path, path: &Path) -> FileOutcome {
         return FileOutcome::skipped(format!("{rel_path}: unsupported file type"));
     };
     match scan_with_parser(parser, language, &rel_path, &source) {
-        Ok(findings) => FileOutcome {
-            findings,
-            warning: None,
-            skipped: false,
-        },
+        Ok(mut findings) => {
+            findings.extend(crate::scanner::secrets::scan_secrets(
+                Path::new(&rel_path),
+                &source,
+            ));
+            FileOutcome {
+                findings,
+                warning: None,
+                skipped: false,
+            }
+        }
         Err(error) => FileOutcome::skipped(format!("{rel_path}: {error}")),
+    }
+}
+
+/// Scan a non-source text file for secrets within the per-file size cap.
+fn scan_text_file(root: &Path, path: &Path) -> FileOutcome {
+    let rel_path = relative_path(root, path);
+    let metadata = match fs::metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) => return FileOutcome::skipped(format!("{rel_path}: {error}")),
+    };
+    if metadata.len() > MAX_FILE_SIZE {
+        return FileOutcome::skipped(format!(
+            "{rel_path}: skipped ({} bytes exceeds 1 MiB limit)",
+            metadata.len()
+        ));
+    }
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) => return FileOutcome::skipped(format!("{rel_path}: {error}")),
+    };
+    let source = match String::from_utf8(bytes) {
+        Ok(source) => source,
+        Err(error) => {
+            return FileOutcome::skipped(format!("{rel_path}: skipped (invalid UTF-8: {error})"));
+        }
+    };
+    FileOutcome {
+        findings: crate::scanner::secrets::scan_secrets(Path::new(&rel_path), &source),
+        warning: None,
+        skipped: false,
     }
 }
 

@@ -56,6 +56,13 @@ pub fn to_cbom(report: &ScanReport, timestamp: DateTime<Utc>) -> Value {
         "version": 1,
         "metadata": {
             "timestamp": timestamp.to_rfc3339_opts(SecondsFormat::Secs, true),
+            "properties": [
+                { "name": "pqc-guard:scanRoot", "value": report.root },
+                { "name": "pqc-guard:filesScanned", "value": report.files_scanned.to_string() },
+                { "name": "pqc-guard:filesSkipped", "value": report.files_skipped.to_string() },
+                { "name": "pqc-guard:partial", "value": report.partial.to_string() },
+                { "name": "pqc-guard:warnings", "value": report.warnings.join(" | ") }
+            ],
             "tools": {
                 "components": [{
                     "type": "application",

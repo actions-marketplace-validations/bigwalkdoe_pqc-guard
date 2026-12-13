@@ -59,8 +59,19 @@ pub fn to_sarif(report: &ScanReport, version: &str) -> Value {
         })
         .collect();
 
+    let notifications: Vec<Value> = report
+        .warnings
+        .iter()
+        .map(|warning| {
+            json!({
+                "level": "warning",
+                "message": { "text": warning }
+            })
+        })
+        .collect();
+
     json!({
-        "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+        "$schema": "https://docs.oasis-open.org/sarif/sarif/v2.1.0/cs01/schemas/sarif-schema-2.1.0.json",
         "version": "2.1.0",
         "runs": [{
             "tool": {
@@ -71,7 +82,21 @@ pub fn to_sarif(report: &ScanReport, version: &str) -> Value {
                     "rules": rules
                 }
             },
-            "results": results
+            "invocations": [{
+                "executionSuccessful": !report.partial,
+                "toolExecutionNotifications": notifications,
+                "properties": {
+                    "scanRoot": report.root,
+                    "filesScanned": report.files_scanned,
+                    "filesSkipped": report.files_skipped,
+                    "partial": report.partial
+                }
+            }],
+            "results": results,
+            "properties": {
+                "pqcGuardVersion": version,
+                "partial": report.partial
+            }
         }]
     })
 }

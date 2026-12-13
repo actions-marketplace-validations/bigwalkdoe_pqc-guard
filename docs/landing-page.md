@@ -1,118 +1,105 @@
 # pqc-guard — Landing Page Copy
 
+Source-of-truth copy for the public site. Statuses must match
+`docs/capability-matrix.md` and `docs/claim-evidence-register.md`.
+
 ## Hero (above the fold)
 
-**Headline:** Find the quantum-vulnerable crypto hiding in your codebase — before an auditor does.
+**Headline:** Find and fix quantum-vulnerable cryptography before your next audit.
 
-**Subheadline:** pqc-guard is a deterministic scanner for Go, Python, and Rust that pinpoints every RSA, ECC, and DH call site, maps it to its NIST FIPS 203/204 replacement, and emits a CycloneDX CBOM your security team can actually use.
+**Subheadline:** pqc-guard is a deterministic scanner for Go, Python, Rust, Java and C++ that
+pinpoints RSA, ECC and DH call sites, maps each to its NIST FIPS 203/204 replacement, and emits
+a CycloneDX 1.6 CBOM and SARIF 2.1.0 report.
 
-**Primary CTA (developers):** `cargo install pqc-guard` — scan your repo in 30 seconds
-**Secondary CTA (security leaders):** Book a 20-minute compliance walkthrough
+**Primary CTA (developers):** `cargo install pqc-guard` — scan your repo locally
+**Secondary CTA (security leaders):** Book a 20-minute architecture walkthrough
 
-**Trust bar:** "Zero network calls. Zero telemetry. Runs entirely on your laptop or in your CI runner."
+**Trust bar:** "Zero network calls in the source scanner. Zero telemetry. Runs entirely on your
+laptop or in your CI runner."
 
----
+## Section 1 — For developers
 
-## Section 1 — For developers (top of funnel)
+pqc-guard scans your source tree and tells you exactly where classical cryptography is used.
 
-### You already know RSA and ECDSA are on borrowed time.
+- **AST-accurate, not regex.** Tree-sitter queries catch real call sites, not comments or
+  strings. No false positives from `// rsa.GenerateKey(...)` in a doc comment.
+- **Line-precise findings.** Every hit comes with file, line range, the exact snippet and the
+  NIST replacement primitive (e.g. "ML-KEM-768 (FIPS 203)").
+- **Drop-in CI gate.** `pqc-guard ci --baseline` blocks new RSA/ECC from merging while
+  letting you burn down legacy debt incrementally.
+- **MCP server for your IDE.** Run `pqc-guard mcp` inside Cursor, Claude Code or Windsurf
+  and get NIST migration recipes inline, right where you write code. Recipes are guidance,
+  not a conformance certification.
+- **Secret scanning.** Gitleaks-style detection of AWS keys, GitHub tokens, private keys,
+  JWTs and hardcoded passwords, with values redacted in every export.
+- **Free and open source.** Apache-2.0 / MIT. No sign-up, no API key, no telemetry.
 
-NIST deprecated them. Your auditor will ask. The migration to ML-KEM and ML-DSA is inevitable — the only question is whether you find the call sites now or during a fire drill.
+## Section 2 — For security leaders
 
-**pqc-guard scans your source tree in seconds and tells you exactly where.**
+pqc-guard turns a manual inventory into a reproducible record.
 
-- **AST-accurate, not regex.** Tree-sitter queries catch real call sites, not comments or strings. No false positives from `// rsa.GenerateKey(...)` in a doc comment.
-- **Line-precise findings.** Every hit comes with file, line range, the exact snippet, and the NIST replacement primitive (e.g., "ML-KEM-768 (FIPS 203)").
-- **Drop-in CI gate.** `pqc-guard ci --baseline` blocks new RSA/ECC from merging while letting you burn down legacy debt incrementally.
-- **MCP server for your IDE.** Run `pqc-guard mcp` inside Cursor, Claude Code, or Windsurf and get FIPS 203/204 migration playbooks inline, right where you write code.
-- **Free forever.** Apache 2.0 / MIT. No sign-up, no API key, no telemetry.
+**Current capabilities:**
+- **CBOM and SARIF export.** CycloneDX 1.6 and SARIF 2.1.0 output validated against pinned
+  official schemas in CI.
+- **Baseline diffing.** `pqc-guard ci --baseline` fails only on new findings.
+- **TLS endpoint probe.** Reports negotiated version, cipher and key-exchange group, and an
+  explicit indeterminate state when the group is not exposed.
+- **Optional self-hosted dashboard.** Token-scoped tenant isolation, drift tracking and
+  webhook alerts; experimental.
 
-```bash
-cargo install pqc-guard
-pqc-guard scan . --format table
-```
-
-> "I ran it on our monorepo and had a full inventory of every classical primitive in 40 seconds. The baseline diffing is exactly what we needed to not break the build while we migrate." — *Senior Backend Engineer, FinTech*
-
----
-
-## Section 2 — For security leaders (economic buyer)
-
-### Your board is asking about post-quantum readiness. Your auditor will ask for evidence. You have neither.
-
-Most organizations cannot answer three questions today:
-1. **Where** is classical cryptography used across our codebase?
-2. **How much** of it is first-party vs. transitive dependency?
-3. **What is our remediation timeline**, and how do we prove progress to auditors?
-
-pqc-guard turns "we think we're fine" into a signed, timestamped, auditable record.
-
-**Enterprise capabilities:**
-
-- **Org-wide CBOM aggregation.** One dashboard across hundreds of repositories, with burn-down charts and per-repo drill-down.
-- **Compliance export.** One-click packages formatted for NIST, FedRAMP, DORA, and NIS2 auditors — including cryptographic proof of remediation timelines.
-- **Runtime & container scanning.** Go beyond source code: scan compiled containers, TLS endpoints, and lockfiles (Cargo.lock, go.mod, requirements.txt) for transitive weak crypto.
-- **Air-gapped & self-hosted.** Runs entirely inside your VPC. Zero external telemetry. Mandatory for defense and banking.
-- **SSO/SAML, RBAC, dedicated SLA.** Enterprise access controls and custom Tree-sitter rule authoring support.
-- **Security questionnaire support.** Pre-filled SIG, CAIQ, and custom vendor questionnaires. SOC 2 Type II and ISO 27001 reports on request.
-- **Named security contact.** Dedicated security engineer for the life of the contract with a 4-hour critical response SLA.
-- **Anchored pricing.** A single Big Four cryptographic readiness audit costs €50k–€150k. An annual Enterprise license starts at €35k — and it's continuous, not a point-in-time snapshot.
-
-**CTA:** Book a 20-minute compliance walkthrough with our team.
-
----
+**Planned capabilities:** org-wide CBOM aggregation, compliance export (NIST/FedRAMP/DORA/NIS2),
+runtime and container scanning, automated PR remediation, SAML/RBAC, and commercial support.
+None of these are currently shipped or contractually offered.
 
 ## Section 3 — How it works
 
-1. **Scan.** `pqc-guard scan .` walks your tree, parses Go/Python/Rust with Tree-sitter, and emits findings with file, line, primitive, and NIST replacement.
-2. **Baseline.** `pqc-guard scan . --format json -o baseline.json` captures the current state. Commit it.
-3. **Gate.** `pqc-guard ci . --baseline baseline.json` fails only on *new* findings. Legacy debt stays visible but doesn't block PRs.
-4. **Report.** Export CycloneDX 1.6 CBOM or SARIF 2.1 for your SIEM, audit trail, or compliance tooling.
-5. **Remediate.** Use the MCP server in your IDE for inline FIPS 203/204 migration playbooks, or let the Enterprise PR bot open tested migration PRs automatically.
-
----
+1. **Scan.** `pqc-guard scan .` walks your tree, parses Go/Python/Rust/Java/C++ with
+   Tree-sitter, and emits findings with file, line, primitive and NIST replacement.
+2. **Baseline.** `pqc-guard scan . --format json -o baseline.json` captures the current
+   state. Commit it.
+3. **Gate.** `pqc-guard ci . --baseline baseline.json` fails only on *new* findings. Legacy
+   debt stays visible but does not block PRs.
+4. **Report.** Export CycloneDX 1.6 CBOM or SARIF 2.1.0 for your audit trail or compliance
+   tooling.
+5. **Remediate.** Use the MCP server in your IDE for inline NIST migration recipes.
 
 ## Section 4 — Feature comparison
 
-| Capability | Community (Free) | Team ($49/dev/mo) | Enterprise (Custom) |
+| Capability | Community (Free) | Team (planned) | Enterprise (planned) |
 |---|---|---|---|
-| Local AST scanner (Go/Python/Rust) | ✅ | ✅ | ✅ |
-| CycloneDX CBOM / SARIF export | ✅ | ✅ | ✅ |
-| Single-repo CI gate + baseline diffing | ✅ | ✅ | ✅ |
-| IDE MCP server (FIPS playbooks) | ✅ | ✅ | ✅ |
-| Multi-repo dashboard (up to 25 repos) | — | ✅ | ✅ |
-| Automated PR remediation bot | — | ✅ | ✅ |
-| Private rule & playbook registry | — | ✅ | ✅ |
-| Org-wide dashboard + burn-down charts | — | — | ✅ |
-| Runtime / container / binary scanning | — | — | ✅ |
-| Transitive dependency analysis | — | — | ✅ |
-| Compliance export (NIST/FedRAMP/DORA/NIS2) | — | — | ✅ |
-| Air-gapped / self-hosted | — | — | ✅ |
-| SSO/SAML, RBAC, dedicated SLA | — | — | ✅ |
-
----
+| Local AST scanner (Go/Python/Rust/Java/C++) | Yes | Yes | Yes |
+| CycloneDX CBOM / SARIF export | Yes | Yes | Yes |
+| Single-repo CI gate + baseline diffing | Yes | Yes | Yes |
+| IDE MCP server (migration recipes) | Yes | Yes | Yes |
+| Multi-repo dashboard | No | Experimental | Experimental |
+| Automated PR remediation bot | No | Planned | Planned |
+| Compliance export (NIST/FedRAMP/DORA/NIS2) | No | No | Planned |
+| Air-gapped / self-hosted packaging | Yes | Yes | Yes |
+| SSO/SAML, RBAC, dedicated SLA | No | No | Planned |
 
 ## Section 5 — FAQ
 
 **Q: Does pqc-guard send my code anywhere?**
-No. All scanning is local. The open-source CLI makes zero network calls. Enterprise deployments are fully air-gapped.
+No. Source scanning is local. The open-source CLI makes no network calls during a scan.
 
 **Q: What languages are supported?**
-Go, Python, and Rust today (plus X.509 certificate files). Java and C++ are on the roadmap.
+Go, Python, Rust, Java and C++ source files, plus X.509 certificate files, dependency
+lockfiles and ELF/Mach-O/PE binaries (limited heuristics).
 
 **Q: How is this different from Semgrep or CodeQL?**
-Semgrep and CodeQL are general-purpose. pqc-guard is purpose-built for post-quantum migration: every finding maps to a specific NIST FIPS 203/204/205 replacement, and the baseline-diffing model is designed for incremental migration across hundreds of repos without breaking CI.
+Semgrep and CodeQL are general-purpose. pqc-guard is purpose-built for post-quantum
+migration: every finding maps to a specific NIST FIPS 203/204 replacement, and the
+baseline-diffing model is designed for incremental migration across repositories without
+breaking CI.
 
 **Q: Can I run this in CI without a license?**
-Yes. The Community Edition is free forever and includes single-repo CI gating. No sign-up required.
-
----
+Yes. The Community Edition is free and includes single-repo CI gating. No sign-up required.
 
 ## Footer
 
-**pqc-guard** — Post-quantum crypto, found and fixed.
-GitHub · Docs · Discord · Book a demo
+pqc-guard — Post-quantum crypto, found and fixed.
+GitHub · Docs · Book a demo
 
-Apache 2.0 / MIT licensed. © 2026.
+Apache-2.0 / MIT licensed. © 2026.
 EOF
 echo done

@@ -28,6 +28,7 @@ fn report(findings: Vec<CryptoFinding>) -> ScanReport {
         root: ".".into(),
         files_scanned: 1,
         files_skipped: 0,
+        partial: false,
         findings,
         warnings: vec![],
         counts: Counts::default(),
@@ -47,16 +48,16 @@ fn storage_round_trips_reports_and_computes_drift() {
         .insert_report("default", "repo1", "commit2", Some("main"), &r2)
         .unwrap();
 
-    let repos = storage.list_repos(None).unwrap();
+    let repos = storage.list_repos("default").unwrap();
     assert_eq!(repos.len(), 1);
     assert_eq!(repos[0].org, "default");
     assert_eq!(repos[0].name, "repo1");
     assert_eq!(repos[0].report_count, 2);
 
-    let reports = storage.list_reports(Some("default"), "repo1").unwrap();
+    let reports = storage.list_reports("default", "repo1").unwrap();
     assert_eq!(reports.len(), 2);
 
-    let drift = storage.drift(Some("default"), "repo1", None, None).unwrap();
+    let drift = storage.drift("default", "repo1", None, None).unwrap();
     assert_eq!(drift.resolved, 1);
     assert_eq!(drift.remaining, 1);
     assert_eq!(drift.new, 1);
@@ -74,15 +75,15 @@ fn two_tenants_can_share_repo_names_without_collision() {
         .insert_report("tenant-b", "api", "c1", None, &r)
         .unwrap();
 
-    let a = storage.list_repos(Some("tenant-a")).unwrap();
-    let b = storage.list_repos(Some("tenant-b")).unwrap();
+    let a = storage.list_repos("tenant-a").unwrap();
+    let b = storage.list_repos("tenant-b").unwrap();
     assert_eq!(a.len(), 1);
     assert_eq!(b.len(), 1);
     assert_eq!(a[0].org, "tenant-a");
     assert_eq!(b[0].org, "tenant-b");
 
-    let a_reports = storage.list_reports(Some("tenant-a"), "api").unwrap();
-    let b_reports = storage.list_reports(Some("tenant-b"), "api").unwrap();
+    let a_reports = storage.list_reports("tenant-a", "api").unwrap();
+    let b_reports = storage.list_reports("tenant-b", "api").unwrap();
     assert_eq!(a_reports.len(), 1);
     assert_eq!(b_reports.len(), 1);
 }
@@ -94,8 +95,6 @@ fn drift_requires_two_reports() {
     storage
         .insert_report("default", "repo1", "commit1", None, &r1)
         .unwrap();
-    let err = storage
-        .drift(Some("default"), "repo1", None, None)
-        .unwrap_err();
+    let err = storage.drift("default", "repo1", None, None).unwrap_err();
     assert!(matches!(err, StorageError::NotFound(_)));
 }

@@ -1,16 +1,37 @@
-use std::sync::Arc;
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex as StdMutex},
+    time::Instant,
+};
 
 use axum::{
-    Json, Router,
-    extract::{Path, Query, State},
-    http::StatusCode,
-    response::Html,
+    Form, Json, Router,
+    extract::{Path, Query, Request, State},
+    http::{StatusCode, header},
+    middleware::{self, Next},
+    response::{Html, IntoResponse, Redirect, Response},
     routing::{get, post},
 };
+use base64::Engine;
 use serde::Deserialize;
 
 use crate::dashboard::{billing, paystack, sso, storage::Storage, ui};
 use crate::scanner::ScanReport;
+
+const AUTH_COOKIE: &str = "pqc_token";
+const LOGIN_PATH: &str = "/login";
+const HEALTH_PATH: &str = "/healthz";
+/// Routes that are reachable without a dashboard session. Every other route is protected by
+/// the global authentication layer below. Public callbacks must verify provider authenticity
+/// themselves (Paystack HMAC, OIDC state nonce).
+const PUBLIC_PATHS: &[&str] = &[
+    HEALTH_PATH,
+    LOGIN_PATH,
+    "/logout",
+    "/api/paystack/webhook",
+    "/api/sso/login",
+    "/api/sso/callback",
+];
 
 #[derive(Deserialize)]
 pub struct OrgQuery {
@@ -24,10 +45,14 @@ pub struct AppState {
     pub auth_required: bool,
     /// Optional per-tenant bearer token -> org mapping. When set, tenant identity is
     /// derived from the authenticated token and request-supplied org values are ignored.
-    pub tenants: Arc<std::collections::HashMap<String, String>>,
+    pub tenants: Arc<HashMap<String, String>>,
+    /// Set the `Secure` attribute on session cookies when serving over TLS.
+    pub secure_cookies: bool,
+    /// Pending OIDC `state` nonces -> (org, issued_at). Consumed once by the callback.
+    pub sso_states: Arc<StdMutex<HashMap<String, (String, Instant)>>>,
     pub webhook_url: Option<String>,
     pub audit_log: Option<String>,
-    pub rate: Arc<std::sync::Mutex<(u32, std::time::Instant)>>,
+    pub rate: Arc<StdMutex<(u32, Instant)>>,
 }
 
 #[derive(Deserialize)]
@@ -46,55 +71,145 @@ pub struct DriftQuery {
     pub to: Option<i64>,
 }
 
+fn credential_from_headers(headers: &axum::http::HeaderMap) -> Option<String> {
+    if let Some(token) = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+    {
+        return Some(token.to_string());
+    }
+    let cookie = headers.get(header::COOKIE)?.to_str().ok()?;
+    for part in cookie.split(';') {
+        let (name, value) = part.trim().split_once('=')?;
+        if name == AUTH_COOKIE {
+            return base64::engine::general_purpose::STANDARD
+                .decode(value.trim())
+                .ok()
+                .and_then(|bytes| String::from_utf8(bytes).ok());
+        }
+    }
+    None
+}
+
+fn token_is_valid(state: &AppState, token: &str) -> bool {
+    if token.is_empty() {
+        return false;
+    }
+    if let Some(configured) = &state.token {
+        if !configured.is_empty() && configured == token {
+            return true;
+        }
+    }
+    state.tenants.contains_key(token)
+}
+
 fn check_auth(state: &AppState, headers: &axum::http::HeaderMap) -> Result<(), StatusCode> {
     if !state.auth_required {
         return Ok(());
     }
-    let Some(token) = &state.token else {
-        // Fail closed: auth is required but no token was configured.
-        return Err(StatusCode::UNAUTHORIZED);
-    };
-    if token.is_empty() {
-        return Err(StatusCode::UNAUTHORIZED);
-    }
-    let provided = headers
-        .get(axum::http::header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "));
-    match provided {
-        Some(p) if p == token.as_str() => Ok(()),
+    match credential_from_headers(headers) {
+        Some(token) if token_is_valid(state, &token) => Ok(()),
+        // Fail closed: auth is required but no valid credential was presented.
         _ => Err(StatusCode::UNAUTHORIZED),
     }
 }
 
 /// Resolve the authenticated tenant org for a request.
 ///
-/// When per-tenant tokens are configured, the org is derived from the bearer token and any
-/// request-supplied org value is ignored. Otherwise `None` is returned and the legacy
-/// request-scoped `org` query/body value is used.
-fn authenticated_org(
+/// When per-tenant tokens are configured, the org is derived from the credential and any
+/// request-supplied org value is ignored. The global admin token resolves to `None`, which
+/// lets an operator select an org explicitly. Without per-tenant tokens `None` is returned and
+/// the request-scoped `org` value is used (loopback development or single-tenant deployments).
+pub(crate) fn authenticated_org(
     state: &AppState,
     headers: &axum::http::HeaderMap,
 ) -> Result<Option<String>, StatusCode> {
     if state.tenants.is_empty() {
         return Ok(None);
     }
-    let provided = headers
-        .get(axum::http::header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "))
-        .ok_or(StatusCode::UNAUTHORIZED)?;
+    let provided = credential_from_headers(headers).ok_or(StatusCode::UNAUTHORIZED)?;
+    if state.token.as_deref() == Some(provided.as_str()) {
+        return Ok(None);
+    }
     state
         .tenants
-        .get(provided)
+        .get(&provided)
         .cloned()
         .map(Some)
         .ok_or(StatusCode::UNAUTHORIZED)
 }
 
+/// Reject a request that tries to act on an organization other than its authenticated tenant.
+pub(crate) fn authorize_org(
+    state: &AppState,
+    headers: &axum::http::HeaderMap,
+    requested: &str,
+) -> Result<(), StatusCode> {
+    match authenticated_org(state, headers)? {
+        Some(org) if org != requested => Err(StatusCode::FORBIDDEN),
+        _ => Ok(()),
+    }
+}
+
+fn is_public_path(path: &str) -> bool {
+    PUBLIC_PATHS.contains(&path)
+}
+
+/// Global authentication boundary. Only explicitly public routes (health probe, login page,
+/// provider callbacks that verify their own signatures/state) bypass the session check.
+async fn auth_layer(State(state): State<AppState>, req: Request, next: Next) -> Response {
+    if is_public_path(req.uri().path()) {
+        return next.run(req).await;
+    }
+    if check_auth(&state, req.headers()).is_ok() {
+        return next.run(req).await;
+    }
+    if req.method() == axum::http::Method::GET && req.uri().path() == "/" {
+        return Redirect::to(LOGIN_PATH).into_response();
+    }
+    StatusCode::UNAUTHORIZED.into_response()
+}
+
+#[derive(Deserialize)]
+struct LoginForm {
+    token: String,
+}
+
+async fn login_page() -> Html<&'static str> {
+    Html(ui::LOGIN_HTML)
+}
+
+async fn login_submit(State(state): State<AppState>, Form(form): Form<LoginForm>) -> Response {
+    if !state.auth_required {
+        return Redirect::to("/").into_response();
+    }
+    if !token_is_valid(&state, form.token.trim()) {
+        return (StatusCode::UNAUTHORIZED, Html(ui::LOGIN_HTML)).into_response();
+    }
+    let encoded = base64::engine::general_purpose::STANDARD.encode(form.token.trim());
+    let secure = if state.secure_cookies { "; Secure" } else { "" };
+    let cookie = format!(
+        "{AUTH_COOKIE}={encoded}; HttpOnly; SameSite=Strict; Path=/; Max-Age=28800{secure}"
+    );
+    ([(header::SET_COOKIE, cookie)], Redirect::to("/")).into_response()
+}
+
+async fn logout() -> Response {
+    let cookie = format!("{AUTH_COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0");
+    ([(header::SET_COOKIE, cookie)], Redirect::to(LOGIN_PATH)).into_response()
+}
+
+async fn health() -> &'static str {
+    "ok"
+}
+
 pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/", get(index))
+        .route(HEALTH_PATH, get(health))
+        .route(LOGIN_PATH, get(login_page).post(login_submit))
+        .route("/logout", get(logout))
         .route("/api/repos", get(list_repos))
         .route("/api/repos/:repo/reports", get(list_reports))
         .route("/api/repos/:repo/drift", get(drift))
@@ -103,6 +218,7 @@ pub fn router(state: AppState) -> Router {
         .merge(billing::router())
         .merge(sso::router())
         .merge(paystack::router())
+        .layer(middleware::from_fn_with_state(state.clone(), auth_layer))
         .with_state(state)
 }
 
@@ -116,10 +232,12 @@ async fn list_repos(
     headers: axum::http::HeaderMap,
 ) -> Result<Json<Vec<crate::dashboard::RepoSummary>>, StatusCode> {
     check_auth(&state, &headers)?;
-    let org = authenticated_org(&state, &headers)?.or(q.org);
+    let org = authenticated_org(&state, &headers)?
+        .or(q.org)
+        .unwrap_or_else(|| "default".to_string());
     state
         .storage
-        .list_repos(org.as_deref())
+        .list_repos(&org)
         .map(Json)
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
 }
@@ -131,10 +249,12 @@ async fn list_reports(
     headers: axum::http::HeaderMap,
 ) -> Result<Json<Vec<crate::dashboard::ReportRow>>, StatusCode> {
     check_auth(&state, &headers)?;
-    let org = authenticated_org(&state, &headers)?.or(q.org);
+    let org = authenticated_org(&state, &headers)?
+        .or(q.org)
+        .unwrap_or_else(|| "default".to_string());
     state
         .storage
-        .list_reports(org.as_deref(), &repo)
+        .list_reports(&org, &repo)
         .map(Json)
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
 }
@@ -146,10 +266,12 @@ async fn drift(
     headers: axum::http::HeaderMap,
 ) -> Result<Json<crate::dashboard::DriftResult>, StatusCode> {
     check_auth(&state, &headers)?;
-    let org = authenticated_org(&state, &headers)?.or(q.org);
+    let org = authenticated_org(&state, &headers)?
+        .or(q.org)
+        .unwrap_or_else(|| "default".to_string());
     state
         .storage
-        .drift(org.as_deref(), &repo, q.from, q.to)
+        .drift(&org, &repo, q.from, q.to)
         .map(Json)
         .map_err(|e| match e {
             crate::dashboard::StorageError::NotFound(_) => StatusCode::NOT_FOUND,
@@ -164,10 +286,12 @@ async fn timeline(
     headers: axum::http::HeaderMap,
 ) -> Result<Json<Vec<crate::dashboard::TimelinePoint>>, StatusCode> {
     check_auth(&state, &headers)?;
-    let org = authenticated_org(&state, &headers)?.or(q.org);
+    let org = authenticated_org(&state, &headers)?
+        .or(q.org)
+        .unwrap_or_else(|| "default".to_string());
     state
         .storage
-        .timeline(org.as_deref(), &repo)
+        .timeline(&org, &repo)
         .map(Json)
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
 }
@@ -201,7 +325,7 @@ async fn ingest(
         .get_org_tier(org)
         .unwrap_or_else(|_| "community".to_string());
     let tier = crate::dashboard::billing::Tier::from_str_value(&tier_str);
-    let repos = state.storage.list_repos(Some(org)).unwrap_or_default();
+    let repos = state.storage.list_repos(org).unwrap_or_default();
     if repos.len() >= tier.max_repos() && !repos.iter().any(|r| r.name == body.repo) {
         return Err(StatusCode::FORBIDDEN);
     }
@@ -216,7 +340,7 @@ async fn ingest(
         )
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     if let Some(url) = &state.webhook_url {
-        if let Ok(drift) = state.storage.drift(None, &body.repo, None, None) {
+        if let Ok(drift) = state.storage.drift(org, &body.repo, None, None) {
             if drift.new > 0 {
                 let payload = serde_json::json!({
                     "repo": body.repo,
@@ -240,8 +364,9 @@ async fn ingest(
         {
             let _ = writeln!(
                 f,
-                "{} {} {} {}",
+                "{} org={} repo={} commit={} status={}",
                 chrono::Utc::now().to_rfc3339(),
+                org,
                 body.repo,
                 body.commit,
                 StatusCode::CREATED
@@ -261,6 +386,8 @@ mod tests {
             token: token.map(str::to_string),
             auth_required,
             tenants: Arc::new(std::collections::HashMap::new()),
+            secure_cookies: false,
+            sso_states: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
             webhook_url: None,
             audit_log: None,
             rate: Arc::new(std::sync::Mutex::new((0, std::time::Instant::now()))),
@@ -341,5 +468,137 @@ mod tests {
             authenticated_org(&s, &bearer("nope")).unwrap_err(),
             StatusCode::UNAUTHORIZED
         );
+    }
+
+    fn sample_report() -> ScanReport {
+        serde_json::from_value(serde_json::json!({
+            "root": ".",
+            "files_scanned": 1,
+            "files_skipped": 0,
+            "findings": [],
+            "warnings": [],
+            "counts": {"total": 0, "critical": 0, "moderate": 0, "by_language": {}}
+        }))
+        .unwrap()
+    }
+
+    async fn status_of(app: Router, method: &str, uri: &str, bearer: Option<&str>) -> StatusCode {
+        use tower::ServiceExt;
+        let mut builder = axum::http::Request::builder().method(method).uri(uri);
+        if let Some(token) = bearer {
+            builder = builder.header(header::AUTHORIZATION, format!("Bearer {token}"));
+        }
+        let request = builder.body(axum::body::Body::empty()).unwrap();
+        app.oneshot(request).await.unwrap().status()
+    }
+
+    #[tokio::test]
+    async fn every_protected_route_rejects_missing_credentials() {
+        let app = router(state(Some("secret"), true));
+        for (method, path) in [
+            ("GET", "/api/repos"),
+            ("GET", "/api/repos/demo/reports"),
+            ("GET", "/api/repos/demo/drift"),
+            ("GET", "/api/repos/demo/timeline"),
+            ("POST", "/api/reports"),
+            ("POST", "/api/billing/checkout"),
+            ("GET", "/api/billing/tier/acme"),
+            ("POST", "/api/paystack/initialize"),
+            ("GET", "/api/paystack/verify/ref"),
+            ("POST", "/api/sso/configure"),
+        ] {
+            assert_eq!(
+                status_of(app.clone(), method, path, None).await,
+                StatusCode::UNAUTHORIZED,
+                "{method} {path} must fail closed"
+            );
+        }
+        assert_eq!(
+            status_of(app.clone(), "GET", "/", None).await,
+            StatusCode::SEE_OTHER
+        );
+        assert_eq!(
+            status_of(app.clone(), "GET", HEALTH_PATH, None).await,
+            StatusCode::OK
+        );
+        assert_eq!(
+            status_of(app.clone(), "GET", "/api/repos", Some("secret")).await,
+            StatusCode::OK
+        );
+    }
+
+    #[tokio::test]
+    async fn webhook_without_valid_signature_is_rejected() {
+        let app = router(state(Some("secret"), true));
+        // No signature header: rejected whether or not a signing secret is configured.
+        let status = status_of(app, "POST", "/api/paystack/webhook", None).await;
+        assert!(
+            status == StatusCode::UNAUTHORIZED || status == StatusCode::SERVICE_UNAVAILABLE,
+            "unexpected webhook status: {status}"
+        );
+    }
+
+    async fn insert_tenant_report(app: &AppState, org: &str, repo: &str, commit: &str) {
+        app.storage
+            .insert_report(org, repo, commit, Some("main"), &sample_report())
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn tenant_routes_ignore_request_supplied_org_and_isolate_data() {
+        let mut app_state = state(Some("admin"), true);
+        let mut tenants = std::collections::HashMap::new();
+        tenants.insert("tok-a".to_string(), "tenant-a".to_string());
+        tenants.insert("tok-b".to_string(), "tenant-b".to_string());
+        app_state.tenants = Arc::new(tenants);
+        insert_tenant_report(&app_state, "tenant-a", "shared", "a1").await;
+        insert_tenant_report(&app_state, "tenant-b", "shared", "b1").await;
+        let app = router(app_state);
+
+        use tower::ServiceExt;
+        let request = axum::http::Request::builder()
+            .uri("/api/repos?org=tenant-b")
+            .header(header::AUTHORIZATION, "Bearer tok-a")
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let response = app.oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let repos: Vec<crate::dashboard::RepoSummary> = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(repos.len(), 1);
+        assert_eq!(repos[0].org, "tenant-a");
+        assert_eq!(repos[0].report_count, 1);
+    }
+
+    #[tokio::test]
+    async fn tenant_token_cannot_configure_another_org() {
+        let mut app_state = state(Some("admin"), true);
+        let mut tenants = std::collections::HashMap::new();
+        tenants.insert("tok-a".to_string(), "tenant-a".to_string());
+        app_state.tenants = Arc::new(tenants);
+        let app = router(app_state);
+
+        use tower::ServiceExt;
+        let body = serde_json::json!({
+            "org": "tenant-b",
+            "provider": "oidc",
+            "issuer": "https://idp.example",
+            "client_id": "id",
+            "client_secret": "secret",
+            "redirect_uri": "https://app.example/cb",
+            "scopes": "openid email"
+        })
+        .to_string();
+        let request = axum::http::Request::builder()
+            .method("POST")
+            .uri("/api/sso/configure")
+            .header(header::AUTHORIZATION, "Bearer tok-a")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(axum::body::Body::from(body))
+            .unwrap();
+        let response = app.oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
     }
 }

@@ -1,0 +1,96 @@
+# Claim-to-evidence register
+
+This register is the single inventory of material public claims about pqc-guard. Each claim
+names its status and the code, test, CI job or artifact that supports it. Wording on
+`docs/index.html`, `README.md`, `docs/capability-matrix.md`, `docs/production-checklist.md`
+and the pricing table must match this register.
+
+Status values: **Implemented**, **Limited**, **Experimental**, **Planned**, **Not certified**.
+
+Last reviewed: 2026-12-13, scanner `0.6.0`.
+
+## Product and detection
+
+| Public claim | Status | Evidence |
+|---|---|---|
+| Deterministic AST scanning | Implemented | `src/scanner/engine.rs` tree-sitter queries; `tests/go_rules.rs`, `tests/python_rules.rs`, `tests/rust_rules.rs`, `tests/java_rules.rs`, `tests/cpp_rules.rs` |
+| 5 source languages: Go, Python, Rust, Java, C++ | Implemented | same tests; corpus harness `tests/corpus.rs` |
+| Secret scanning with 9 rules | Implemented | `src/scanner/secrets.rs`; `tests/secret_leakage.rs` |
+| Findings redact the secret value | Implemented | `CryptoFinding::redacted_snippet`; canary tests assert no canary in JSON/SARIF/CBOM |
+| Occurrence-level finding identity | Implemented | offset-aware fingerprints; same-line distinct-match tests in `tests/secret_leakage.rs` and `tests/baseline.rs` |
+| X.509, lockfile and binary scanning | Limited | heuristic helpers in `src/scanner/{certs,deps,binary}.rs`; not a full dependency resolver or disassembler |
+| TLS endpoint scanning | Limited | `src/scanner/tls_endpoint.rs` parses `openssl s_client`; reports version/cipher/group and an explicit indeterminate state; canned TLS 1.2/1.3 tests |
+| Precision/recall measured on a labelled corpus | Implemented | `tests/corpus.rs` prints TP/FP/TN/FN per rule and aggregate; corpus `v1`, scanner version printed; CI runs it |
+| Multi-million-line / millisecond performance | Not claimed | removed from public copy; see `docs/benchmark.md` for the reproducible benchmark that replaced it |
+
+## Exports and CI
+
+| Public claim | Status | Evidence |
+|---|---|---|
+| CycloneDX 1.6 CBOM | Implemented | `src/cbom/cyclonedx.rs`; schema pinned in `.github/schemas/`; `tests/cbom.rs` |
+| SARIF 2.1.0 | Implemented | `src/cbom/sarif.rs`; schema pinned in `.github/schemas/`; `tests/sarif.rs` |
+| Independent consumers can parse exports | Implemented | `scripts/independent_consumer.py` (sarif-tools, cyclonedx-python-lib) in CI |
+| Partial coverage is visible | Implemented | `ScanReport.partial`, warnings in CBOM metadata and SARIF invocations; `tests/walker.rs`, `tests/{cbom,sarif}.rs` |
+| Baseline diff and `ci --baseline` gate | Implemented | `src/baseline.rs`; `tests/baseline.rs` |
+| GitHub Action | Implemented | `action.yml`; pinned by full commit SHA in README |
+| GitLab CI integration | Planned | not implemented |
+
+## MCP
+
+| Public claim | Status | Evidence |
+|---|---|---|
+| MCP server over stdio with scan + recipe tools | Implemented | `src/mcp/`; tool handlers exercised by `cargo test` |
+| Workspace-root allow-list | Implemented | `PQC_GUARD_WORKSPACE_ROOTS` is mandatory; traversal and symlink tests in `src/mcp/tools.rs` |
+| Bounded scan/output budgets | Implemented | `ScanLimits`, `PQC_GUARD_MCP_MAX_OUTPUT_BYTES`; `tests/walker.rs` |
+| Migration recipes are NIST-informed guidance | Implemented | `playbooks/fips_203_mlkem.md`, `playbooks/fips_204_mldsa.md` |
+| "Verified NIST-compliant" or certified recipes | Not claimed | recipes are guidance, not a conformance certificate |
+| Auto-remediation / automated PR bot | Planned | not implemented |
+
+## Dashboard and billing
+
+| Public claim | Status | Evidence |
+|---|---|---|
+| Optional self-hosted dashboard | Experimental | `src/dashboard/`; `cargo test --features dashboard` |
+| Authentication required for exposed deployments | Implemented | global auth middleware; route-by-route 401 tests in `src/dashboard/api.rs` |
+| Non-loopback bind fails closed without a token | Implemented | `src/dashboard/config.rs`; startup validation in `src/bin/dashboard.rs` |
+| Per-tenant organization isolation | Implemented | `PQC_DASHBOARD_TENANTS`; tenant-scoped storage queries; `tests/dashboard.rs` |
+| Drift tracking, timeline, webhook alerts | Implemented | `src/dashboard/api.rs`, `src/dashboard/storage.rs` |
+| OIDC SSO | Experimental | `src/dashboard/sso.rs`; state nonce issuance/consumption/expiry tests |
+| SAML SSO | Planned | removed from the router; XML signature validation is not implemented |
+| RBAC and audit logging | Limited | append-only ingest audit file exists; no role model |
+| Stripe checkout / tier lookup | Limited | `src/dashboard/billing.rs`; no Stripe webhook |
+| Paystack payments | Implemented | `src/dashboard/paystack.rs`; HMAC-SHA512 signature, amount/currency/status and tenant checks |
+| Production-hardened / 24/7 hosted SLA | Not claimed | dashboard is self-hosted and experimental; no SLA |
+
+## Release and trust
+
+| Public claim | Status | Evidence |
+|---|---|---|
+| Immutable Action pinning | Implemented | every third-party `uses:` in `.github/workflows/*.yml` and `action.yml` has a 40-char SHA |
+| Build provenance attestations | Implemented | `actions/attest-build-provenance` in `release.yml` |
+| Provenance verified against expected identity before publish | Implemented | release job runs `gh attestation verify` with `--repo`, `--signer-workflow`, `--source-digest`, `--source-ref` |
+| SBOM tied to the exact release archive | Implemented | `scripts/bind-sbom.py`, `scripts/create-release-manifest.py`, `scripts/verify-release.py`; negative tests in `scripts/test_release_verification.py` |
+| Tampered artifact fails | Implemented | `test_modified_artifact_fails_even_if_archive_is_rewritten`, `test_modified_artifact_fails_when_adjacent_sbom_is_rewritten` |
+| Version metadata consistency | Implemented | `scripts/check-version-consistency.sh` in CI and release gates |
+| Consumer verification instructions | Implemented | `docs/release-verification.md` |
+
+## Certification, compliance and commercial terms
+
+| Public claim | Status | Evidence |
+|---|---|---|
+| SOC 2 Type II | Not certified | no report; do not claim |
+| ISO 27001 | Not certified | no certificate; do not claim |
+| FIPS 203/204/205 validated module | Not certified | pqc-guard reports algorithms and links NIST guidance; it is not a validated cryptographic module |
+| FedRAMP / DORA / NIS2 compliance export | Planned | not implemented |
+| MSA, DPA, SLA, named security contact | Planned | templates not shipped; do not present as included |
+| Team/Enterprise pricing and trials | Planned | dashboard billing exists, but no published trial or contract terms |
+| Testimonial / customer outcome | Not claimed | no attributable customer quote; removed from landing copy |
+| Apache-2.0 / MIT license | Implemented | `LICENSE-MIT`, `LICENSE-APACHE`, `Cargo.toml` |
+
+## Review process
+
+- CI runs `scripts/check-version-consistency.sh`, the release-verification tests, the corpus
+  metrics and both test suites.
+- At release time, compare `docs/index.html`, `README.md`, this register and
+  `docs/capability-matrix.md`; update all four in the same change.
+- If a claim cannot be linked to evidence, mark it **Planned** or remove it.

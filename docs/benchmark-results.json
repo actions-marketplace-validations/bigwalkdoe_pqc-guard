@@ -1,0 +1,29 @@
+{
+  "binary": "./target/release/pqc-guard",
+  "scanner_version": "pqc-guard 0.6.0",
+  "hardware": {
+    "os": "Linux-7.3.8-300.fc45.x86_64-x86_64-with-glibc2.44",
+    "machine": "x86_64",
+    "cpu": "unknown",
+    "logical_cpus": 8
+  },
+  "corpus": {
+    "files": 1000,
+    "lines_per_file": 11,
+    "total_lines": 11000,
+    "generated": "deterministic Go files, one RSA keygen per file"
+  },
+  "runs": 5,
+  "seconds": {
+    "min": 0.15857283400009692,
+    "median": 0.16623417699997844,
+    "max": 0.19164146899993284,
+    "all": [
+      0.16623417699997844,
+      0.15857283400009692,
+      0.19164146899993284,
+      0.15905666599996948,
+      0.17087000299989086
+    ]
+  }
+}
