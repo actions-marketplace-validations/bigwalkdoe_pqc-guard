@@ -152,12 +152,21 @@ pub async fn configure_sso(
     Ok(StatusCode::CREATED)
 }
 
+/// SAML is planned but not implemented (XML signature validation missing).
+pub async fn saml_metadata() -> (StatusCode, &'static str) {
+    (
+        StatusCode::NOT_IMPLEMENTED,
+        "SAML is planned; not implemented yet",
+    )
+}
+
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/sso/login", get(oidc_login))
         .route("/api/sso/callback", get(oidc_callback))
         .route("/api/sso/configure", post(configure_sso))
         .route("/api/sso/config", get(get_sso_config_handler))
+        .route("/api/sso/saml/metadata", get(saml_metadata))
 }
 
 #[cfg(test)]

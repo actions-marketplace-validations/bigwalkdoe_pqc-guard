@@ -113,6 +113,15 @@ async function loadTrend() {
   line('moderate', '#c90');
 }
 loadOverview();
+async function loadRemediation() {
+  const repo = document.getElementById('remediationrepo') && document.getElementById('remediationrepo').value;
+  if (!repo) return;
+  const r = await fetch('/api/repos/' + encodeURIComponent(repo) + '/remediation');
+  const items = await r.json();
+  const el = document.getElementById('remediation');
+  if (!el) return;
+  el.innerHTML = items.map(i => `<div>${i.file_path}:${i.line_start} — ${i.primitive} → ${i.nist_replacement} (${i.recommended_crate_or_pkg})</div>`).join('') || 'No findings';
+}
 loadRepos();
 setInterval(loadOverview, 10000);
 setInterval(loadRepos, 10000);
