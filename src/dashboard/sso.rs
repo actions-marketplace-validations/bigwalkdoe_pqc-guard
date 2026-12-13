@@ -46,7 +46,10 @@ pub async fn oidc_login(
     Query(q): Query<OidcLoginQuery>,
 ) -> Result<axum::response::Redirect, StatusCode> {
     let org = q.org.as_deref().unwrap_or("default");
-    let cfg = state.storage.get_sso_config(org).map_err(|_| StatusCode::NOT_FOUND)?;
+    let cfg = state
+        .storage
+        .get_sso_config(org)
+        .map_err(|_| StatusCode::NOT_FOUND)?;
     let auth_url = format!(
         "{}/authorize?client_id={}&redirect_uri={}&response_type=code&scope={}&state={}",
         cfg.issuer.trim_end_matches('/'),
@@ -64,7 +67,10 @@ pub async fn oidc_callback(
     Query(q): Query<OidcCallbackQuery>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     let org = q.state.clone();
-    let cfg = state.storage.get_sso_config(&org).map_err(|_| StatusCode::NOT_FOUND)?;
+    let cfg = state
+        .storage
+        .get_sso_config(&org)
+        .map_err(|_| StatusCode::NOT_FOUND)?;
 
     let client = reqwest::Client::new();
     let params = [

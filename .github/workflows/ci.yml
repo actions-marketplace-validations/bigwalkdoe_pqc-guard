@@ -49,6 +49,6 @@ jobs:
 
       - name: Validate against official schemas
         run: |
-          pip install --quiet check-jsonschema==0.33.3
+          pip install --quiet check-jsonschema
           check-jsonschema --schemafile https://json.schemastore.org/sarif-2.1.0.json /tmp/pqc.sarif
           check-jsonschema --schemafile https://raw.githubusercontent.com/CycloneDX/specification/master/schema/bom-1.6.schema.json /tmp/pqc.cbom.json

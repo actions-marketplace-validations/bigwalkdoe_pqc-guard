@@ -67,8 +67,12 @@ fn storage_round_trips_reports_and_computes_drift() {
 fn two_tenants_can_share_repo_names_without_collision() {
     let storage = Storage::open_in_memory().unwrap();
     let r = report(vec![finding("a", "a.go", 1)]);
-    storage.insert_report("tenant-a", "api", "c1", None, &r).unwrap();
-    storage.insert_report("tenant-b", "api", "c1", None, &r).unwrap();
+    storage
+        .insert_report("tenant-a", "api", "c1", None, &r)
+        .unwrap();
+    storage
+        .insert_report("tenant-b", "api", "c1", None, &r)
+        .unwrap();
 
     let a = storage.list_repos(Some("tenant-a")).unwrap();
     let b = storage.list_repos(Some("tenant-b")).unwrap();
@@ -90,6 +94,8 @@ fn drift_requires_two_reports() {
     storage
         .insert_report("default", "repo1", "commit1", None, &r1)
         .unwrap();
-    let err = storage.drift(Some("default"), "repo1", None, None).unwrap_err();
+    let err = storage
+        .drift(Some("default"), "repo1", None, None)
+        .unwrap_err();
     assert!(matches!(err, StorageError::NotFound(_)));
 }

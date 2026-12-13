@@ -36,7 +36,9 @@ async fn main() {
     });
     let addr: SocketAddr = cli.bind.parse().expect("invalid bind address");
     if !addr.ip().is_loopback() && token.is_none() {
-        eprintln!("WARN: starting on a non-loopback address without PQC_DASHBOARD_TOKEN; dashboard is unauthenticated.");
+        eprintln!(
+            "WARN: starting on a non-loopback address without PQC_DASHBOARD_TOKEN; dashboard is unauthenticated."
+        );
     }
     let auth_required = !addr.ip().is_loopback() || token.is_some();
     let state = AppState {
