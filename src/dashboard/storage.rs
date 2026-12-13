@@ -314,6 +314,19 @@ impl Storage {
         })
     }
 
+    pub fn delete_repo(&self, org: &str, repo: &str) -> Result<(), StorageError> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "DELETE FROM reports WHERE org = ?1 AND repo = ?2",
+            params![org, repo],
+        )?;
+        conn.execute(
+            "DELETE FROM repos WHERE org = ?1 AND name = ?2",
+            params![org, repo],
+        )?;
+        Ok(())
+    }
+
     pub fn set_org_tier(&self, org: &str, tier: &str) -> Result<(), StorageError> {
         let conn = self.conn.lock().unwrap();
         conn.execute(
