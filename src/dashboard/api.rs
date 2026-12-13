@@ -251,6 +251,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/tier", get(get_tier).post(set_tier))
         .route("/api/alerts", get(list_alerts))
         .route("/api/version", get(version_info))
+        .route("/api/onboard", post(onboard))
         .route("/api/webhook/test", post(test_webhook))
         .route("/api/config", get(dashboard_config))
         .route("/api/orgs", get(list_orgs))
@@ -393,6 +394,34 @@ async fn test_webhook(
         Ok(r) if r.status().is_success() => Ok(StatusCode::NO_CONTENT),
         _ => Err(StatusCode::BAD_GATEWAY),
     }
+}
+
+#[derive(Deserialize)]
+struct OnboardBody {
+    org: String,
+    tier: Option<String>,
+}
+
+async fn onboard(
+    State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
+    Json(body): Json<OnboardBody>,
+) -> Result<Json<serde_json::Value>, StatusCode> {
+    check_auth(&state, &headers)?;
+    require_admin(&state, &headers)?;
+    if body.org.trim().is_empty() {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let token = uuid::Uuid::new_v4().to_string();
+    state
+        .storage
+        .set_org_tier(&body.org, body.tier.as_deref().unwrap_or("community"))
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(Json(serde_json::json!({
+        "org": body.org,
+        "token": token,
+        "tier": body.tier.unwrap_or_else(|| "community".to_string()),
+    })))
 }
 
 async fn version_info() -> Json<serde_json::Value> {
