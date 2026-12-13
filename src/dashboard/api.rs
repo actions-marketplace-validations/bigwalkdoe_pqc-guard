@@ -245,6 +245,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/export", get(export_report))
         .route("/api/tier", get(get_tier).post(set_tier))
         .route("/api/alerts", get(list_alerts))
+        .route("/api/version", get(version_info))
         .route("/api/findings", get(search_findings))
         .route("/api/repos/:repo/reports", get(list_reports))
         .route("/api/repos/:repo", delete(delete_repo))
@@ -305,6 +306,13 @@ async fn search_findings(
         .search_findings(&org, &query)
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(Json(hits))
+}
+
+async fn version_info() -> Json<serde_json::Value> {
+    Json(serde_json::json!({
+        "name": "pqc-guard",
+        "version": env!("CARGO_PKG_VERSION"),
+    }))
 }
 
 async fn list_alerts(
