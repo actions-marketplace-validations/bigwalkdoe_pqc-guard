@@ -20,8 +20,18 @@ const CRYPTO_TOOLS: &[&str] = &[
     "certbot",
     "age",
     "mcrypt",
+    "rsa",
+    "ecdsa",
+    "ed25519",
 ];
 
+const CRYPTO_PACKAGES: &[&str] = &[
+    "libssl",
+    "openssl-dev",
+    "python-cryptography",
+    "pycryptodome",
+    "nacl",
+];
 pub fn scan_dockerfile(content: &str) -> Vec<ContainerFinding> {
     let mut out = Vec::new();
     for (idx, line) in content.lines().enumerate() {
@@ -44,6 +54,27 @@ pub fn scan_dockerfile(content: &str) -> Vec<ContainerFinding> {
                     });
                 }
             }
+            for pkg in CRYPTO_PACKAGES {
+                if lower.contains(pkg) {
+                    out.push(ContainerFinding {
+                        line: idx + 1,
+                        kind: "crypto-package".to_string(),
+                        detail: format!("{} (references {})", trimmed, pkg),
+                    });
+                }
+            }
+        }
+        if lower.starts_with("copy ")
+            && (lower.contains(".pem")
+                || lower.contains(".key")
+                || lower.contains(".crt")
+                || lower.contains(".p12"))
+        {
+            out.push(ContainerFinding {
+                line: idx + 1,
+                kind: "key-material".to_string(),
+                detail: trimmed.to_string(),
+            });
         }
     }
     out
