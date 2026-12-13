@@ -251,6 +251,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/tier", get(get_tier).post(set_tier))
         .route("/api/alerts", get(list_alerts))
         .route("/api/version", get(version_info))
+        .route("/api/scan/container", post(scan_container))
         .route("/api/onboard", post(onboard))
         .route("/api/webhook/test", post(test_webhook))
         .route("/api/config", get(dashboard_config))
@@ -422,6 +423,17 @@ async fn onboard(
         "token": token,
         "tier": body.tier.unwrap_or_else(|| "community".to_string()),
     })))
+}
+
+#[derive(Deserialize)]
+struct ContainerScanBody {
+    dockerfile: String,
+}
+
+async fn scan_container(
+    Json(body): Json<ContainerScanBody>,
+) -> Json<Vec<crate::scanner::container::ContainerFinding>> {
+    Json(crate::scanner::container::scan_dockerfile(&body.dockerfile))
 }
 
 async fn version_info() -> Json<serde_json::Value> {

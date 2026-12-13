@@ -1,0 +1,71 @@
+//! Lightweight container (Dockerfile) scanner.
+//!
+//! Flags base images and RUN instructions that reference classical cryptography
+//! tooling so they can be reviewed during a post-quantum migration.
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ContainerFinding {
+    pub line: usize,
+    pub kind: String,
+    pub detail: String,
+}
+
+const CRYPTO_TOOLS: &[&str] = &[
+    "openssl",
+    "ssh-keygen",
+    "gpg",
+    "keytool",
+    "certbot",
+    "age",
+    "mcrypt",
+];
+
+pub fn scan_dockerfile(content: &str) -> Vec<ContainerFinding> {
+    let mut out = Vec::new();
+    for (idx, line) in content.lines().enumerate() {
+        let trimmed = line.trim();
+        let lower = trimmed.to_lowercase();
+        if lower.starts_with("from ") {
+            out.push(ContainerFinding {
+                line: idx + 1,
+                kind: "base-image".to_string(),
+                detail: trimmed.to_string(),
+            });
+        }
+        if lower.starts_with("run ") {
+            for tool in CRYPTO_TOOLS {
+                if lower.contains(tool) {
+                    out.push(ContainerFinding {
+                        line: idx + 1,
+                        kind: "crypto-tool".to_string(),
+                        detail: format!("{} (references {})", trimmed, tool),
+                    });
+                }
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn flags_base_image_and_openssl() {
+        let df = "FROM ubuntu:22.04\nRUN openssl genrsa -out key.pem 2048\n";
+        let findings = scan_dockerfile(df);
+        assert!(findings.iter().any(|f| f.kind == "base-image"));
+        assert!(findings.iter().any(|f| f.kind == "crypto-tool"));
+    }
+
+    #[test]
+    fn clean_dockerfile_has_only_base_image() {
+        let df = "FROM alpine:3.19\nRUN apk add --no-cache curl\n";
+        let findings = scan_dockerfile(df);
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].kind, "base-image");
+    }
+}
