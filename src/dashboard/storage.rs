@@ -247,6 +247,12 @@ impl Storage {
                 sp_entity_id TEXT NOT NULL,
                 certificate TEXT NOT NULL
              );
+             CREATE TABLE IF NOT EXISTS tenant_tokens (
+                token TEXT PRIMARY KEY,
+                org TEXT NOT NULL,
+                role TEXT NOT NULL DEFAULT 'admin',
+                created_at TEXT NOT NULL
+             );
              CREATE TABLE IF NOT EXISTS sso_configs (
                 org TEXT PRIMARY KEY,
                 provider TEXT NOT NULL,
@@ -426,6 +432,29 @@ impl Storage {
             })
         })?;
         Ok(cfg)
+    }
+
+    pub fn issue_tenant_token(&self, org: &str, role: &str) -> Result<String, StorageError> {
+        let token = uuid::Uuid::new_v4().to_string();
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT OR IGNORE INTO orgs(name, created_at) VALUES (?1, ?2)",
+            params![org, chrono::Utc::now().to_rfc3339()],
+        )?;
+        conn.execute(
+            "INSERT INTO tenant_tokens(token, org, role, created_at) VALUES (?1, ?2, ?3, ?4)",
+            params![token, org, role, chrono::Utc::now().to_rfc3339()],
+        )?;
+        Ok(token)
+    }
+
+    pub fn validate_tenant_token(&self, token: &str) -> Option<(String, String)> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn
+            .prepare("SELECT org, role FROM tenant_tokens WHERE token = ?1")
+            .ok()?;
+        stmt.query_row(params![token], |r| Ok((r.get(0)?, r.get(1)?)))
+            .ok()
     }
 
     pub fn set_org_tier(&self, org: &str, tier: &str) -> Result<(), StorageError> {
