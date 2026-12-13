@@ -40,3 +40,15 @@ jobs:
 
       - name: Tests (dashboard feature)
         run: cargo test --features dashboard
+
+      - name: Generate export fixtures
+        run: |
+          cargo run --quiet -- scan tests/fixtures/go --format sarif --output /tmp/pqc.sarif
+          cargo run --quiet -- scan tests/fixtures/go --format cyclonedx --output /tmp/pqc.cbom.json
+          cargo run --quiet -- scan tests/fixtures/go --format json --output /tmp/pqc.json
+
+      - name: Validate against official schemas
+        run: |
+          pip install --quiet check-jsonschema==0.33.3
+          check-jsonschema --schemafile https://json.schemastore.org/sarif-2.1.0.json /tmp/pqc.sarif
+          check-jsonschema --schemafile https://raw.githubusercontent.com/CycloneDX/specification/master/schema/bom-1.6.schema.json /tmp/pqc.cbom.json
