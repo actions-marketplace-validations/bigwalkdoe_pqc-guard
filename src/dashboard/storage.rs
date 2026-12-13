@@ -132,6 +132,15 @@ pub struct TopFinding {
     pub nist_replacement: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ScanHistoryEntry {
+    pub repo: String,
+    pub commit: String,
+    pub scanned_at: String,
+    pub total: usize,
+    pub critical: usize,
+}
+
 pub struct Storage {
     conn: Mutex<Connection>,
 }
@@ -763,6 +772,30 @@ jobs:
         all.sort_by(|a, b| b.risk.cmp(&a.risk));
         all.truncate(limit);
         Ok(all)
+    }
+
+    pub fn scan_history(
+        &self,
+        org: &str,
+        limit: usize,
+    ) -> Result<Vec<ScanHistoryEntry>, StorageError> {
+        let repos = self.list_repos(org)?;
+        let mut entries = Vec::new();
+        for r in repos {
+            let reports = self.list_reports(org, &r.name)?;
+            for rep in reports {
+                entries.push(ScanHistoryEntry {
+                    repo: r.name.clone(),
+                    commit: rep.commit,
+                    scanned_at: rep.scanned_at,
+                    total: rep.report.counts.total,
+                    critical: rep.report.counts.critical,
+                });
+            }
+        }
+        entries.sort_by(|a, b| b.scanned_at.cmp(&a.scanned_at));
+        entries.truncate(limit);
+        Ok(entries)
     }
 
     pub fn timeline(&self, org: &str, repo: &str) -> Result<Vec<TimelinePoint>, StorageError> {
