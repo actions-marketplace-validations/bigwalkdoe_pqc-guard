@@ -110,6 +110,12 @@ pub struct PrTemplate {
     pub body: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WorkflowTemplate {
+    pub repo: String,
+    pub workflow: String,
+}
+
 pub struct Storage {
     conn: Mutex<Connection>,
 }
@@ -625,6 +631,37 @@ impl Storage {
             repo: repo.to_string(),
             title: format!("PQC remediation: {} findings in {}", items.len(), repo),
             body,
+        })
+    }
+
+    pub fn workflow_template(
+        &self,
+        org: &str,
+        repo: &str,
+    ) -> Result<WorkflowTemplate, StorageError> {
+        let _ = (org, repo);
+        let yaml = r#"name: pqc-guard remediation
+on:
+  schedule:
+    - cron: '0 0 * * 1'
+  workflow_dispatch:
+jobs:
+  remediate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run pqc-guard
+        uses: bigwalkdoe/pqc-guard@main
+        with:
+          path: .
+          fail-on: never
+      - name: Open remediation PR
+        run: echo 'Automated PQC remediation PR (scaffold)'
+"#
+        .to_string();
+        Ok(WorkflowTemplate {
+            repo: repo.to_string(),
+            workflow: yaml,
         })
     }
 
