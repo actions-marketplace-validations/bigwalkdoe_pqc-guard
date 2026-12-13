@@ -268,6 +268,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/orgs", get(list_orgs))
         .route("/api/orgs/:org", delete(delete_org))
         .route("/api/stats", get(stats))
+        .route("/api/compare", get(compare_repos))
         .route("/api/health", get(detailed_health))
         .route("/api/findings", get(search_findings))
         .route("/api/repos/:repo/reports", get(list_reports))
@@ -323,6 +324,13 @@ struct TierBody {
 }
 
 #[derive(Deserialize)]
+struct CompareQuery {
+    org: Option<String>,
+    repo1: String,
+    repo2: String,
+}
+
+#[derive(Deserialize)]
 struct FindingsQuery {
     org: Option<String>,
     q: Option<String>,
@@ -356,6 +364,30 @@ async fn detailed_health(
         "storage": storage_ok,
         "version": env!("CARGO_PKG_VERSION"),
     })))
+}
+
+async fn compare_repos(
+    State(state): State<AppState>,
+    Query(q): Query<CompareQuery>,
+    headers: axum::http::HeaderMap,
+) -> Result<Json<serde_json::Value>, StatusCode> {
+    check_auth(&state, &headers)?;
+    let org = authenticated_org(&state, &headers)?
+        .or(q.org)
+        .unwrap_or_else(|| "default".to_string());
+    let a = state
+        .storage
+        .list_repos(&org)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .into_iter()
+        .find(|r| r.name == q.repo1);
+    let b = state
+        .storage
+        .list_repos(&org)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .into_iter()
+        .find(|r| r.name == q.repo2);
+    Ok(Json(serde_json::json!({"repo1": a, "repo2": b})))
 }
 
 async fn stats(
