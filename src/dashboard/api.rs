@@ -214,3 +214,64 @@ async fn ingest(
     }
     Ok(StatusCode::CREATED)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn state(token: Option<&str>, auth_required: bool) -> AppState {
+        AppState {
+            storage: Arc::new(Storage::open_in_memory().unwrap()),
+            token: token.map(str::to_string),
+            auth_required,
+            webhook_url: None,
+            audit_log: None,
+            rate: Arc::new(std::sync::Mutex::new((0, std::time::Instant::now()))),
+        }
+    }
+
+    fn bearer(value: &str) -> axum::http::HeaderMap {
+        let mut h = axum::http::HeaderMap::new();
+        h.insert(
+            axum::http::header::AUTHORIZATION,
+            format!("Bearer {value}").parse().unwrap(),
+        );
+        h
+    }
+
+    #[test]
+    fn loopback_dev_without_auth_is_allowed() {
+        assert!(check_auth(&state(None, false), &axum::http::HeaderMap::new()).is_ok());
+    }
+
+    #[test]
+    fn missing_token_fails_closed() {
+        assert_eq!(
+            check_auth(&state(None, true), &axum::http::HeaderMap::new()).unwrap_err(),
+            StatusCode::UNAUTHORIZED
+        );
+    }
+
+    #[test]
+    fn empty_token_fails_closed() {
+        assert_eq!(
+            check_auth(&state(Some(""), true), &axum::http::HeaderMap::new()).unwrap_err(),
+            StatusCode::UNAUTHORIZED
+        );
+    }
+
+    #[test]
+    fn missing_malformed_and_invalid_credentials_are_rejected() {
+        let s = state(Some("secret"), true);
+        assert!(check_auth(&s, &axum::http::HeaderMap::new()).is_err());
+        let mut malformed = axum::http::HeaderMap::new();
+        malformed.insert(axum::http::header::AUTHORIZATION, "secret".parse().unwrap());
+        assert!(check_auth(&s, &malformed).is_err());
+        assert!(check_auth(&s, &bearer("wrong")).is_err());
+    }
+
+    #[test]
+    fn valid_bearer_token_is_accepted() {
+        assert!(check_auth(&state(Some("secret"), true), &bearer("secret")).is_ok());
+    }
+}

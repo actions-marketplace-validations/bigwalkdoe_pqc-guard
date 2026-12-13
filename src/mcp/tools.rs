@@ -186,3 +186,46 @@ pub async fn run_mcp() -> anyhow::Result<()> {
     service.waiting().await?;
     Ok(())
 }
+
+#[cfg(test)]
+mod boundary_tests {
+    use super::*;
+
+    #[test]
+    fn absolute_path_outside_workspace_is_rejected() {
+        let outside = std::env::temp_dir().join("pqc-guard-outside-test");
+        let _ = std::fs::create_dir_all(&outside);
+        let req = ScanRepoRequest {
+            path: outside.display().to_string(),
+            severity: None,
+        };
+        let err = scan_codebase_impl(&req).unwrap_err();
+        assert!(err.contains("outside authorized workspace roots"), "{err}");
+    }
+
+    #[test]
+    fn traversal_escape_is_rejected() {
+        let req = ScanRepoRequest {
+            path: "../".into(),
+            severity: None,
+        };
+        assert!(scan_codebase_impl(&req).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlink_escape_is_rejected() {
+        let outside = std::env::temp_dir().join("pqc-guard-symlink-target");
+        let _ = std::fs::create_dir_all(&outside);
+        let link = std::path::Path::new("tests/fixtures/escape-link");
+        let _ = std::fs::remove_file(link);
+        std::os::unix::fs::symlink(&outside, link).unwrap();
+        let req = ScanRepoRequest {
+            path: link.display().to_string(),
+            severity: None,
+        };
+        let result = scan_codebase_impl(&req);
+        let _ = std::fs::remove_file(link);
+        assert!(result.is_err());
+    }
+}

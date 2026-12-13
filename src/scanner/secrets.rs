@@ -145,3 +145,29 @@ pub fn scan_directory_secrets(root: &Path) -> Vec<CryptoFinding> {
     }
     findings
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn multiple_matches_on_one_line_get_distinct_ids() {
+        let content = r#"keys = ["AKIAABCDEFGHIJKLMNOP", "AKIAQRSTUVWXYZABCDEF"]"#;
+        let findings = scan_secrets(Path::new("a.py"), content);
+        assert_eq!(findings.len(), 2);
+        assert_ne!(findings[0].fingerprint, findings[1].fingerprint);
+        assert_ne!(findings[0].id, findings[1].id);
+    }
+
+    #[test]
+    fn secret_values_are_redacted() {
+        let content = r#"token = "ghp_012345678901234567890123456789012345""#;
+        let findings = scan_secrets(Path::new("a.py"), content);
+        assert!(!findings.is_empty());
+        for f in &findings {
+            assert_eq!(f.code_snippet, "[REDACTED]");
+            assert!(!f.code_snippet.contains("ghp_"));
+        }
+    }
+}
