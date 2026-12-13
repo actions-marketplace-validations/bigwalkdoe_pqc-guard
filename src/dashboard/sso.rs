@@ -5,7 +5,7 @@ use axum::{
     http::{HeaderMap, StatusCode},
     routing::{get, post},
 };
-use samael::crypto::{CertificateDer, Crypto, CryptoProvider, ReduceMode, XmlSec};
+use samael::crypto::{CertificateDer, CryptoProvider, ReduceMode, XmlSec};
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
 
