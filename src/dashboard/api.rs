@@ -253,6 +253,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/version", get(version_info))
         .route("/api/webhook/test", post(test_webhook))
         .route("/api/config", get(dashboard_config))
+        .route("/api/orgs", get(list_orgs))
         .route("/api/health", get(detailed_health))
         .route("/api/findings", get(search_findings))
         .route("/api/repos/:repo/reports", get(list_reports))
@@ -328,6 +329,19 @@ async fn detailed_health(
         "storage": storage_ok,
         "version": env!("CARGO_PKG_VERSION"),
     })))
+}
+
+async fn list_orgs(
+    State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
+) -> Result<Json<Vec<crate::dashboard::OrgInfo>>, StatusCode> {
+    check_auth(&state, &headers)?;
+    require_admin(&state, &headers)?;
+    state
+        .storage
+        .list_orgs()
+        .map(Json)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
 }
 
 async fn dashboard_config(
