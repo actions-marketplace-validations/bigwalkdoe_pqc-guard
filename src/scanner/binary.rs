@@ -14,10 +14,18 @@ const CRYPTO_MARKERS: &[&str] = &[
 ];
 
 pub fn is_binary(path: &Path) -> bool {
-    let Ok(bytes) = std::fs::read(path) else {
+    use std::io::Read;
+    let Ok(meta) = std::fs::metadata(path) else {
         return false;
     };
-    if bytes.len() < 4 {
+    if meta.len() as usize > max_binary_bytes() {
+        return false;
+    }
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let mut bytes = [0u8; 4];
+    if file.read_exact(&mut bytes).is_err() {
         return false;
     }
     // ELF, Mach-O, PE magic

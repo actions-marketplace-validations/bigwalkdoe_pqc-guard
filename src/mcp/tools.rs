@@ -82,7 +82,29 @@ pub fn scan_codebase_impl(req: &ScanRepoRequest) -> Result<String, String> {
     } else {
         report
     };
-    serde_json::to_string_pretty(&report).map_err(|error| error.to_string())
+    // Resource budget: bound result size so a hostile workspace cannot exhaust the client.
+    let max_files: usize = std::env::var("PQC_GUARD_MCP_MAX_FILES")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(10_000);
+    if report.files_scanned > max_files {
+        return Err(format!(
+            "scan exceeded file budget ({} > {max_files}); narrow the path or raise PQC_GUARD_MCP_MAX_FILES",
+            report.files_scanned
+        ));
+    }
+    let out = serde_json::to_string_pretty(&report).map_err(|error| error.to_string())?;
+    let max_bytes: usize = std::env::var("PQC_GUARD_MCP_MAX_OUTPUT_BYTES")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(10 * 1024 * 1024);
+    if out.len() > max_bytes {
+        return Err(format!(
+            "scan output exceeded byte budget ({} > {max_bytes}); use severity=critical or narrow the path",
+            out.len()
+        ));
+    }
+    Ok(out)
 }
 
 /// Return the playbook recipe for a language, primitive, and rollout mode.

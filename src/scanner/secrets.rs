@@ -76,10 +76,17 @@ pub fn scan_secrets(path: &Path, content: &str) -> Vec<CryptoFinding> {
     let mut findings = Vec::new();
     for (line_num, line) in content.lines().enumerate() {
         for rule in RULES.iter() {
-            if rule.pattern.is_match(line) {
+            for m in rule.pattern.find_iter(line) {
                 let fp = uuid::Uuid::new_v5(
                     &uuid::Uuid::NAMESPACE_URL,
-                    format!("{}:{}:{}", path.display(), rule.id, line_num + 1).as_bytes(),
+                    format!(
+                        "{}:{}:{}:{}",
+                        path.display(),
+                        rule.id,
+                        line_num + 1,
+                        m.start()
+                    )
+                    .as_bytes(),
                 )
                 .to_string();
                 findings.push(CryptoFinding {
