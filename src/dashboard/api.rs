@@ -245,6 +245,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/export", get(export_report))
         .route("/api/tier", get(get_tier).post(set_tier))
         .route("/api/alerts", get(list_alerts))
+        .route("/api/findings", get(search_findings))
         .route("/api/repos/:repo/reports", get(list_reports))
         .route("/api/repos/:repo", delete(delete_repo))
         .route("/api/repos/:repo/drift", get(drift))
@@ -281,6 +282,29 @@ async fn list_repos(
 struct TierBody {
     org: Option<String>,
     tier: String,
+}
+
+#[derive(Deserialize)]
+struct FindingsQuery {
+    org: Option<String>,
+    q: Option<String>,
+}
+
+async fn search_findings(
+    State(state): State<AppState>,
+    Query(q): Query<FindingsQuery>,
+    headers: axum::http::HeaderMap,
+) -> Result<Json<Vec<crate::dashboard::FindingHit>>, StatusCode> {
+    check_auth(&state, &headers)?;
+    let org = authenticated_org(&state, &headers)?
+        .or(q.org)
+        .unwrap_or_else(|| "default".to_string());
+    let query = q.q.unwrap_or_default();
+    let hits = state
+        .storage
+        .search_findings(&org, &query)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(Json(hits))
 }
 
 async fn list_alerts(
