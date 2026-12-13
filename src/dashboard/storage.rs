@@ -38,6 +38,16 @@ pub struct RepoSummary {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OrgOverview {
+    pub org: String,
+    pub repo_count: usize,
+    pub total_findings: usize,
+    pub critical: usize,
+    pub moderate: usize,
+    pub repos: Vec<RepoSummary>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TimelinePoint {
     pub commit: String,
     pub scanned_at: String,
@@ -270,6 +280,27 @@ impl Storage {
             });
         }
         Ok(out)
+    }
+
+    /// Aggregate view across every repository in one organization.
+    pub fn org_overview(&self, org: &str) -> Result<OrgOverview, StorageError> {
+        let repos = self.list_repos(org)?;
+        let mut total_findings = 0;
+        let mut critical = 0;
+        let mut moderate = 0;
+        for r in &repos {
+            total_findings += r.total;
+            critical += r.critical;
+            moderate += r.moderate;
+        }
+        Ok(OrgOverview {
+            org: org.to_string(),
+            repo_count: repos.len(),
+            total_findings,
+            critical,
+            moderate,
+            repos,
+        })
     }
 
     pub fn set_org_tier(&self, org: &str, tier: &str) -> Result<(), StorageError> {

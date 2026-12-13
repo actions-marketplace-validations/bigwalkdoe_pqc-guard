@@ -61,6 +61,14 @@ async function upgrade(tier) {
   const d = await r.json();
   window.location.href = d.authorization_url;
 }
+async function loadOverview() {
+  const org = (document.getElementById('org') && document.getElementById('org').value) || 'default';
+  const r = await fetch('/api/overview?org=' + encodeURIComponent(org));
+  const d = await r.json();
+  const el = document.getElementById('overview');
+  if (!el) return;
+  el.innerHTML = `<strong>${d.org}</strong>: ${d.repo_count} repos, ${d.total_findings} findings (${d.critical} critical, ${d.moderate} moderate)`;
+}
 async function loadRepos() {
   const org = (document.getElementById('org') && document.getElementById('org').value) || 'default';
 const r = await fetch('/api/repos?org=' + encodeURIComponent(org));
@@ -103,7 +111,9 @@ async function loadTrend() {
   line('critical', '#c00');
   line('moderate', '#c90');
 }
+loadOverview();
 loadRepos();
+setInterval(loadOverview, 10000);
 setInterval(loadRepos, 10000);
 </script>
 </body>
