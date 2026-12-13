@@ -243,7 +243,6 @@ async fn list_repos(
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
 }
 
-
 async fn org_overview(
     State(state): State<AppState>,
     Query(q): Query<OrgQuery>,
