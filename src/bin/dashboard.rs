@@ -36,12 +36,19 @@ async fn main() {
         })
         .filter(|t| !t.is_empty());
     let mut tenants = std::collections::HashMap::new();
+    let mut tenant_roles = std::collections::HashMap::new();
     if let Ok(map) = std::env::var("PQC_DASHBOARD_TENANTS") {
         for pair in map.split(',') {
-            if let Some((tok, org)) = pair.split_once('=') {
-                let (tok, org) = (tok.trim(), org.trim());
+            if let Some((tok, rest)) = pair.split_once('=') {
+                let tok = tok.trim();
+                // org may carry an optional ":role" suffix (admin or viewer).
+                let (org, role) = match rest.trim().split_once(':') {
+                    Some((o, r)) => (o.trim().to_string(), r.trim().to_string()),
+                    None => (rest.trim().to_string(), "admin".to_string()),
+                };
                 if !tok.is_empty() && !org.is_empty() {
-                    tenants.insert(tok.to_string(), org.to_string());
+                    tenants.insert(tok.to_string(), org);
+                    tenant_roles.insert(tok.to_string(), role);
                 }
             }
         }
@@ -59,7 +66,7 @@ async fn main() {
         token,
         auth_required,
         tenants: std::sync::Arc::new(tenants),
-        tenant_roles: std::sync::Arc::new(std::collections::HashMap::new()),
+        tenant_roles: std::sync::Arc::new(tenant_roles),
         secure_cookies: !addr.ip().is_loopback(),
         sso_states: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
         webhook_url: cli.webhook_url,
