@@ -152,6 +152,56 @@ pub async fn configure_sso(
     Ok(StatusCode::CREATED)
 }
 
+#[derive(Debug, Deserialize)]
+pub struct SamlConfigBody {
+    pub org: String,
+    pub idp_entity_id: String,
+    pub idp_sso_url: String,
+    pub sp_entity_id: String,
+    pub certificate: String,
+}
+
+pub async fn configure_saml(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<SamlConfigBody>,
+) -> Result<StatusCode, StatusCode> {
+    crate::dashboard::api::authorize_org(&state, &headers, &body.org)?;
+    if body.idp_entity_id.trim().is_empty()
+        || body.idp_sso_url.trim().is_empty()
+        || body.sp_entity_id.trim().is_empty()
+        || body.certificate.trim().is_empty()
+    {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let cfg = crate::dashboard::SamlConfig {
+        org: body.org,
+        idp_entity_id: body.idp_entity_id,
+        idp_sso_url: body.idp_sso_url,
+        sp_entity_id: body.sp_entity_id,
+        certificate: body.certificate,
+    };
+    state
+        .storage
+        .save_saml_config(&cfg)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(StatusCode::CREATED)
+}
+
+pub async fn get_saml_config_handler(
+    State(state): State<AppState>,
+    Query(q): Query<OidcLoginQuery>,
+    headers: HeaderMap,
+) -> Result<Json<crate::dashboard::SamlConfig>, StatusCode> {
+    let org = q.org.as_deref().unwrap_or("default");
+    crate::dashboard::api::authorize_org(&state, &headers, org)?;
+    state
+        .storage
+        .get_saml_config(org)
+        .map(Json)
+        .map_err(|_| StatusCode::NOT_FOUND)
+}
+
 /// SAML is planned but not implemented (XML signature validation missing).
 pub async fn saml_metadata() -> (StatusCode, &'static str) {
     (
@@ -167,6 +217,8 @@ pub fn router() -> Router<AppState> {
         .route("/api/sso/configure", post(configure_sso))
         .route("/api/sso/config", get(get_sso_config_handler))
         .route("/api/sso/saml/metadata", get(saml_metadata))
+        .route("/api/sso/saml/configure", post(configure_saml))
+        .route("/api/sso/saml/config", get(get_saml_config_handler))
 }
 
 #[cfg(test)]
