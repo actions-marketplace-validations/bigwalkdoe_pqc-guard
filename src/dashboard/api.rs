@@ -244,6 +244,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/overview", get(org_overview))
         .route("/api/export", get(export_report))
         .route("/api/tier", post(set_tier))
+        .route("/api/alerts", get(list_alerts))
         .route("/api/repos/:repo/reports", get(list_reports))
         .route("/api/repos/:repo/drift", get(drift))
         .route("/api/repos/:repo/timeline", get(timeline))
@@ -279,6 +280,28 @@ async fn list_repos(
 struct TierBody {
     org: Option<String>,
     tier: String,
+}
+
+async fn list_alerts(
+    State(state): State<AppState>,
+    Query(q): Query<OrgQuery>,
+    headers: axum::http::HeaderMap,
+) -> Result<Json<Vec<String>>, StatusCode> {
+    check_auth(&state, &headers)?;
+    let org = authenticated_org(&state, &headers)?
+        .or(q.org)
+        .unwrap_or_else(|| "default".to_string());
+    let repos = state
+        .storage
+        .list_repos(&org)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let mut alerts = Vec::new();
+    for r in repos {
+        if r.critical > 0 {
+            alerts.push(format!("{}: {} critical findings", r.name, r.critical));
+        }
+    }
+    Ok(Json(alerts))
 }
 
 async fn set_tier(
