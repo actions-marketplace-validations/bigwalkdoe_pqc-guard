@@ -262,6 +262,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/repos/:repo/drift", get(drift))
         .route("/api/repos/:repo/timeline", get(timeline))
         .route("/api/repos/:repo/remediation", get(remediation_plan))
+        .route("/api/repos/:repo/pr-template", get(pr_template))
         .route("/api/reports", post(ingest))
         .route("/api/reports/batch", post(ingest_batch))
         .merge(billing::router())
@@ -547,6 +548,26 @@ async fn drift(
     state
         .storage
         .drift(&org, &repo, q.from, q.to)
+        .map(Json)
+        .map_err(|e| match e {
+            crate::dashboard::StorageError::NotFound(_) => StatusCode::NOT_FOUND,
+            _ => StatusCode::INTERNAL_SERVER_ERROR,
+        })
+}
+
+async fn pr_template(
+    State(state): State<AppState>,
+    Path(repo): Path<String>,
+    Query(q): Query<OrgQuery>,
+    headers: axum::http::HeaderMap,
+) -> Result<Json<crate::dashboard::PrTemplate>, StatusCode> {
+    check_auth(&state, &headers)?;
+    let org = authenticated_org(&state, &headers)?
+        .or(q.org)
+        .unwrap_or_else(|| "default".to_string());
+    state
+        .storage
+        .pr_template(&org, &repo)
         .map(Json)
         .map_err(|e| match e {
             crate::dashboard::StorageError::NotFound(_) => StatusCode::NOT_FOUND,
