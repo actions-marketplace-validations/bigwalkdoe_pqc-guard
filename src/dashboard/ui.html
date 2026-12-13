@@ -130,7 +130,14 @@ async function loadTrend() {
   line('critical', '#c00');
   line('moderate', '#c90');
 }
+async function loadTopFindings() {
+  const org = (document.getElementById('org') && document.getElementById('org').value) || 'default';
+  const r = await fetch('/api/top-findings?org=' + encodeURIComponent(org) + '&limit=15');
+  const items = await r.json();
+  document.getElementById('topfindings').innerHTML = items.map(i => `<div>${i.repo}: ${i.file_path}:${i.line_start} ${i.primitive} (${i.risk}) → ${i.nist_replacement}</div>`).join('') || 'No findings';
+}
 loadOverview();
+loadTopFindings();
 async function loadRemediation() {
   const repo = document.getElementById('remediationrepo') && document.getElementById('remediationrepo').value;
   if (!repo) return;
@@ -143,6 +150,7 @@ async function loadRemediation() {
 loadRepos();
 setInterval(loadOverview, 10000);
 setInterval(loadRepos, 10000);
+setInterval(loadTopFindings, 15000);
 </script>
 <textarea id='dockerfile' rows='6' cols='60' placeholder='Paste Dockerfile here'></textarea>
 <button onclick='scanContainer()'>Scan container</button>
@@ -172,6 +180,11 @@ async function onboard() {
   document.getElementById('onboardresult').textContent = JSON.stringify(d);
 }
 </script>
+<div class="card">
+  <h2>Top findings (org-wide)</h2>
+  <button onclick="loadTopFindings()">Load</button>
+  <div id="topfindings" class="muted" style="margin-top:0.5rem;"></div>
+</div>
 <div class="card">
   <h2>Findings search</h2>
   <input id="q" placeholder="keyword or primitive" />
