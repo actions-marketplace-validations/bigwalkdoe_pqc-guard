@@ -18,6 +18,7 @@
 <body>
 <h1>pqc-guard dashboard</h1>
 <p class="muted">Org-wide post-quantum crypto drift. Ingest reports with <code>POST /api/reports</code>.</p>
+<div id="overview" class="card"></div>
 <div style="margin:1rem 0;">
   <label>Org: <input id="org" value="default" style="width:160px;" /></label>
   <label style="margin-left:1rem;">Email: <input id="email" placeholder="you@example.com" style="width:200px;" /></label>
@@ -28,8 +29,16 @@
 
 <div class="card">
   <h2>Repositories</h2>
-  <table id="repos"><thead><tr><th>Repo</th><th>Latest commit</th><th>Findings</th><th>Critical</th><th>Moderate</th><th>Reports</th></tr></thead><tbody></tbody></table>
+  <table id="repos"><thead><tr><th>Repo</th><th>Health</th><th>Latest commit</th><th>Last scanned</th><th>Findings</th><th>Critical</th><th>Moderate</th><th>Reports</th></tr></thead><tbody></tbody></table>
 <button onclick="window.location='/api/export?org='+encodeURIComponent((document.getElementById('org')&&document.getElementById('org').value)||'default')">Export compliance report</button>
+</div>
+
+<div class="card">
+  <h2>Remediation</h2>
+  <input id="remediationrepo" placeholder="repo name" />
+  <button onclick="loadRemediation()">Load</button>
+  <div id="remediation" class="muted" style="margin-top:0.5rem;"></div>
+</div>
 </div>
 
 <div class="card">
@@ -50,7 +59,7 @@
 <script>
 function contactSales() {
   const org = (document.getElementById('org') && document.getElementById('org').value) || 'default';
-  window.location.href = 'mailto:bigwalkdoe@gmail.com?subject=Enterprise%20inquiry%20-%20' + encodeURIComponent(org);
+  window.location.href = 'mailto:arcvantiq@gmail.com?subject=Enterprise%20inquiry%20-%20' + encodeURIComponent(org);
 }
 async function upgrade(tier) {
   const org = (document.getElementById('org').value || '').trim();
@@ -68,7 +77,15 @@ async function loadOverview() {
   const d = await r.json();
   const el = document.getElementById('overview');
   if (!el) return;
-  const bars = d.repos.map(r => `<div style="margin:4px 0"><span style="display:inline-block;width:120px">${r.name}</span><span style="display:inline-block;background:#c00;height:10px;width:${Math.min(r.total*4,200)}px"></span> ${r.total} (${r.critical} crit)</div>`).join('');
+  const bars = d.repos.map(r => `<div style="margin:4px 0;cursor:pointer" onclick="drillDown('${r.name}')"><span style="display:inline-block;width:120px">${r.name}</span><span style="display:inline-block;background:#c00;height:10px;width:${Math.min(r.total*4,200)}px"></span> ${r.total} (${r.critical} crit, last: ${r.last_scanned_at||'never'})</div>`).join('');
+  window.drillDown = async (repo) => {
+    document.getElementById('repo').value = repo;
+    document.getElementById('trendrepo').value = repo;
+    loadDrift(); loadTrend();
+    const r = await fetch('/api/repos/' + encodeURIComponent(repo) + '/findings');
+    const items = await r.json();
+    document.getElementById('overview').innerHTML = `<div style="font-weight:bold;margin-bottom:6px">${d.org}: ${d.repo_count} repos, ${d.total_findings} findings (${d.critical} critical, ${d.moderate} moderate)</div>${bars}<hr><b>${repo} findings:</b>` + items.map(i=>`<div>${i.file_path}:${i.line_start} ${i.primitive} (${i.risk})</div>`).join('');
+  };
   el.innerHTML = `<div style="font-weight:bold;margin-bottom:6px">${d.org}: ${d.repo_count} repos, ${d.total_findings} findings (${d.critical} critical, ${d.moderate} moderate)</div>${bars}`;
 }
 async function loadRepos() {
@@ -79,7 +96,10 @@ const r = await fetch('/api/repos?org=' + encodeURIComponent(org));
   tbody.innerHTML = '';
   for (const repo of repos) {
     const tr = document.createElement('tr');
-    tr.innerHTML = `<td>${repo.name}</td><td>${repo.latest_commit || ''}</td><td>${repo.last_scanned_at || ''}</td><td>${repo.total}</td><td>${repo.critical}</td><td>${repo.moderate}</td><td>${repo.report_count}</td>`;
+    const health = repo.critical > 0 ? 'critical' : (repo.total > 0 ? 'review' : 'clean');
+     tr.style.cursor = 'pointer';
+     tr.onclick = () => { document.getElementById('repo').value = repo.name; document.getElementById('trendrepo').value = repo.name; loadDrift(); loadTrend(); };
+     tr.innerHTML = `<td>${repo.name}</td><td>${health}</td><td>${repo.latest_commit || ''}</td><td>${repo.last_scanned_at || ''}</td><td>${repo.total}</td><td>${repo.critical}</td><td>${repo.moderate}</td><td>${repo.report_count}</td>`;
     tbody.appendChild(tr);
   }
 }
@@ -113,7 +133,14 @@ async function loadTrend() {
   line('critical', '#c00');
   line('moderate', '#c90');
 }
+async function loadTopFindings() {
+  const org = (document.getElementById('org') && document.getElementById('org').value) || 'default';
+  const r = await fetch('/api/top-findings?org=' + encodeURIComponent(org) + '&limit=15');
+  const items = await r.json();
+  document.getElementById('topfindings').innerHTML = items.map(i => `<div>${i.repo}: ${i.file_path}:${i.line_start} ${i.primitive} (${i.risk}) → ${i.nist_replacement}</div>`).join('') || 'No findings';
+}
 loadOverview();
+loadTopFindings();
 async function loadRemediation() {
   const repo = document.getElementById('remediationrepo') && document.getElementById('remediationrepo').value;
   if (!repo) return;
@@ -126,6 +153,7 @@ async function loadRemediation() {
 loadRepos();
 setInterval(loadOverview, 10000);
 setInterval(loadRepos, 10000);
+setInterval(loadTopFindings, 15000);
 </script>
 <textarea id='dockerfile' rows='6' cols='60' placeholder='Paste Dockerfile here'></textarea>
 <button onclick='scanContainer()'>Scan container</button>
@@ -136,6 +164,67 @@ async function scanContainer() {
   const r = await fetch('/api/scan/container', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ dockerfile: df }) });
   const items = await r.json();
   document.getElementById('containerresult').innerHTML = items.map(i => `<div>${i.line}: ${i.kind} — ${i.detail}</div>`).join('') || 'No findings';
+}
+</script>
+
+<div style="margin:12px 0;padding:12px;border:1px solid #ddd;border-radius:8px;">
+  <h3>Onboard organization</h3>
+  <input id="onboardorg" placeholder="org name" />
+  <select id="onboardtier"><option>community</option><option>team</option><option>enterprise</option></select>
+  <button onclick="onboard()">Create</button>
+  <div id="onboardresult"></div>
+</div>
+<div class="card">
+  <h2>Ingest scan report</h2>
+  <input id="ingestorg" placeholder="org" style="width:120px;" />
+  <input id="ingestrepo" placeholder="repo" style="width:120px;" />
+  <input id="ingestcommit" placeholder="commit" style="width:120px;" />
+  <input type="file" id="ingestfile" accept="application/json" />
+  <button onclick="ingestReport()">Upload</button>
+  <div id="ingestresult" class="muted" style="margin-top:0.5rem;"></div>
+</div>
+<script>
+async function ingestReport() {
+  const org = (document.getElementById('ingestorg').value || 'default').trim();
+  const repo = (document.getElementById('ingestrepo').value || '').trim();
+  const commit = (document.getElementById('ingestcommit').value || 'manual').trim();
+  const file = document.getElementById('ingestfile').files[0];
+  if (!repo || !file) { alert('repo and file required'); return; }
+  const text = await file.text();
+  let report;
+  try { report = JSON.parse(text); } catch (e) { alert('invalid JSON'); return; }
+  const r = await fetch('/api/reports', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ org, repo, commit, report }) });
+  document.getElementById('ingestresult').textContent = r.ok ? 'Ingested' : ('Failed: ' + r.status);
+  if (r.ok) { loadOverview(); loadRepos(); }
+}
+</script>
+<script>
+async function onboard() {
+  const org = document.getElementById('onboardorg').value;
+  const tier = document.getElementById('onboardtier').value;
+  const r = await fetch('/api/onboard', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ org, tier }) });
+  const d = await r.json();
+  document.getElementById('onboardresult').textContent = JSON.stringify(d);
+}
+</script>
+<div class="card">
+  <h2>Top findings (org-wide)</h2>
+  <button onclick="loadTopFindings()">Load</button>
+  <div id="topfindings" class="muted" style="margin-top:0.5rem;"></div>
+</div>
+<div class="card">
+  <h2>Findings search</h2>
+  <input id="q" placeholder="keyword or primitive" />
+  <button onclick="searchFindings()">Search</button>
+  <div id="findings" class="muted" style="margin-top:0.5rem;"></div>
+</div>
+<script>
+async function searchFindings() {
+  const org = (document.getElementById('org') && document.getElementById('org').value) || 'default';
+  const q = document.getElementById('q').value;
+  const r = await fetch('/api/findings?org=' + encodeURIComponent(org) + '&q=' + encodeURIComponent(q));
+  const items = await r.json();
+  document.getElementById('findings').innerHTML = items.map(i => `<div>${i.repo}: ${i.file_path}:${i.line_start} ${i.primitive} (${i.risk})</div>`).join('') || 'No matches';
 }
 </script>
 

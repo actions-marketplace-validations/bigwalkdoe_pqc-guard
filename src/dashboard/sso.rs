@@ -1,11 +1,12 @@
 use crate::dashboard::api::{AppState, authorize_org};
 use axum::{
     Json, Router,
-    extract::{Query, State},
+    extract::{Form, Query, State},
     http::{HeaderMap, StatusCode},
     routing::{get, post},
 };
-use samael::crypto::{CertificateDer, Crypto, CryptoProvider, ReduceMode, XmlSec};
+use base64::Engine;
+use samael::crypto::{CertificateDer, CryptoProvider, ReduceMode, XmlSec};
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
 
@@ -28,6 +29,14 @@ pub struct OidcLoginQuery {
 }
 
 /// OIDC callback with authorization code and the one-time state nonce.
+#[derive(Debug, Deserialize)]
+pub struct SamlAcsBody {
+    #[serde(rename = "SAMLResponse")]
+    pub saml_response: String,
+    #[serde(rename = "RelayState")]
+    pub relay_state: Option<String>,
+}
+
 #[derive(Debug, Deserialize)]
 pub struct OidcCallbackQuery {
     pub code: String,
@@ -229,6 +238,102 @@ pub async fn saml_verify(
     Ok(Json(serde_json::json!({"valid": valid})))
 }
 
+pub async fn saml_acs(
+    State(state): State<AppState>,
+    Form(body): Form<SamlAcsBody>,
+) -> Result<Json<serde_json::Value>, StatusCode> {
+    let org = body.relay_state.as_deref().unwrap_or("default");
+    let cfg = state
+        .storage
+        .get_saml_config(org)
+        .map_err(|_| StatusCode::NOT_FOUND)?;
+    // decode base64
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(body.saml_response.trim())
+        .map_err(|_| StatusCode::BAD_REQUEST)?;
+    let xml = String::from_utf8(bytes).map_err(|_| StatusCode::BAD_REQUEST)?;
+    // verify signature
+    let cert_der = openssl::x509::X509::from_pem(cfg.certificate.as_bytes())
+        .and_then(|c| c.to_der())
+        .map_err(|_| StatusCode::BAD_REQUEST)?;
+    let cert = samael::crypto::CertificateDer::from(cert_der);
+    samael::crypto::XmlSec::reduce_xml_to_signed(
+        &xml,
+        &[cert],
+        samael::crypto::ReduceMode::ValidateAndMark,
+    )
+    .map_err(|_| StatusCode::UNAUTHORIZED)?;
+    // extract NameID (simple)
+    let subject = extract_name_id(&xml).unwrap_or_else(|| "unknown".to_string());
+    Ok(Json(
+        serde_json::json!({"status": "ok", "org": org, "subject": subject}),
+    ))
+}
+
+fn extract_name_id(xml: &str) -> Option<String> {
+    let start = xml.find("<saml:NameID")?;
+    let tag_end = xml[start..].find('>')? + start;
+    let content_start = tag_end + 1;
+    let content_end = xml[content_start..].find("</saml:NameID>")? + content_start;
+    Some(xml[content_start..content_end].trim().to_string())
+}
+
+pub async fn saml_login(
+    State(state): State<AppState>,
+    Query(q): Query<OidcLoginQuery>,
+) -> Result<axum::response::Redirect, StatusCode> {
+    let org = q.org.as_deref().unwrap_or("default");
+    let cfg = state
+        .storage
+        .get_saml_config(org)
+        .map_err(|_| StatusCode::NOT_FOUND)?;
+    let id = format!("_{}", uuid::Uuid::new_v4());
+    let now = chrono::Utc::now().to_rfc3339();
+    let authn = format!(
+        r#"<samlp:AuthnRequest xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" ID="{}" Version="2.0" IssueInstant="{}" Destination="{}" AssertionConsumerServiceURL="{}"><saml:Issuer>{}</saml:Issuer></samlp:AuthnRequest>"#,
+        id, now, cfg.idp_sso_url, cfg.sp_entity_id, cfg.sp_entity_id
+    );
+    // deflate + base64
+    use flate2::Compression;
+    use flate2::write::DeflateEncoder;
+    use std::io::Write;
+    let mut e = DeflateEncoder::new(Vec::new(), Compression::default());
+    e.write_all(authn.as_bytes())
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let compressed = e.finish().map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let encoded = base64::engine::general_purpose::STANDARD.encode(compressed);
+    let url = format!(
+        "{}?SAMLRequest={}&RelayState={}",
+        cfg.idp_sso_url,
+        urlencoding(&encoded),
+        org
+    );
+    Ok(axum::response::Redirect::temporary(&url))
+}
+
+fn urlencoding(s: &str) -> String {
+    s.chars()
+        .map(|c| match c {
+            'A'..='Z' | 'a'..='z' | '0'..='9' | '-' | '_' | '.' | '~' => c.to_string(),
+            _ => format!("%{:02X}", c as u32),
+        })
+        .collect()
+}
+
+/// Build SAML SP metadata XML from entity id and ACS url.
+pub fn build_saml_metadata(entity_id: &str, acs_url: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<EntityDescriptor xmlns="urn:oasis:names:tc:SAML:2.0:metadata" entityID="{}">
+  <SPSSODescriptor protocolSupportEnumeration="urn:oasis:names:tc:SAML:2.0:protocol">
+    <NameIDFormat>urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress</NameIDFormat>
+    <AssertionConsumerService Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST" Location="{}" index="0" isDefault="true"/>
+  </SPSSODescriptor>
+</EntityDescriptor>"#,
+        entity_id, acs_url
+    )
+}
+
 /// Generate basic SAML SP metadata from a stored config.
 pub async fn saml_metadata(
     State(state): State<AppState>,
@@ -239,17 +344,10 @@ pub async fn saml_metadata(
         .storage
         .get_saml_config(org)
         .map_err(|_| StatusCode::NOT_FOUND)?;
-    let xml = format!(
-        r#"<?xml version="1.0" encoding="UTF-8"?>
-<EntityDescriptor xmlns="urn:oasis:names:tc:SAML:2.0:metadata" entityID="{}">
-  <SPSSODescriptor protocolSupportEnumeration="urn:oasis:names:tc:SAML:2.0:protocol">
-    <NameIDFormat>urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress</NameIDFormat>
-    <AssertionConsumerService Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST" Location="{}" index="0" isDefault="true"/>
-  </SPSSODescriptor>
-</EntityDescriptor>"#,
-        cfg.sp_entity_id, cfg.idp_sso_url
-    );
-    Ok((StatusCode::OK, xml))
+    Ok((
+        StatusCode::OK,
+        build_saml_metadata(&cfg.sp_entity_id, &cfg.idp_sso_url),
+    ))
 }
 
 pub fn router() -> Router<AppState> {
@@ -259,6 +357,8 @@ pub fn router() -> Router<AppState> {
         .route("/api/sso/configure", post(configure_sso))
         .route("/api/sso/config", get(get_sso_config_handler))
         .route("/api/sso/saml/metadata", get(saml_metadata))
+        .route("/api/sso/saml/login", get(saml_login))
+        .route("/api/sso/saml/acs", post(saml_acs))
         .route("/api/sso/saml/verify", post(saml_verify))
         .route("/api/sso/saml/configure", post(configure_saml))
         .route("/api/sso/saml/config", get(get_saml_config_handler))
@@ -282,6 +382,14 @@ mod tests {
             audit_log: None,
             rate: Arc::new(Mutex::new((0, Instant::now()))),
         }
+    }
+
+    #[test]
+    fn metadata_contains_entity_and_acs() {
+        let xml = build_saml_metadata("https://sp.example.com", "https://sp.example.com/acs");
+        assert!(xml.contains("https://sp.example.com"));
+        assert!(xml.contains("AssertionConsumerService"));
+        assert!(xml.contains("https://sp.example.com/acs"));
     }
 
     #[test]

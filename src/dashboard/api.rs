@@ -31,11 +31,14 @@ const PUBLIC_PATHS: &[&str] = &[
     "/api/paystack/webhook",
     "/api/sso/login",
     "/api/sso/callback",
+    "/api/sso/saml/acs",
 ];
 
 #[derive(Deserialize)]
 pub struct OrgQuery {
     pub org: Option<String>,
+    pub limit: Option<usize>,
+    pub offset: Option<usize>,
 }
 
 #[derive(Clone)]
@@ -108,7 +111,10 @@ fn token_is_valid(state: &AppState, token: &str) -> bool {
             return true;
         }
     }
-    state.tenants.contains_key(token)
+    if state.tenants.contains_key(token) {
+        return true;
+    }
+    state.storage.validate_tenant_token(token).is_some()
 }
 
 fn check_auth(state: &AppState, headers: &axum::http::HeaderMap) -> Result<(), StatusCode> {
@@ -139,12 +145,13 @@ pub(crate) fn authenticated_org(
     if state.token.as_deref() == Some(provided.as_str()) {
         return Ok(None);
     }
-    state
-        .tenants
-        .get(&provided)
-        .cloned()
-        .map(Some)
-        .ok_or(StatusCode::UNAUTHORIZED)
+    if let Some(org) = state.tenants.get(&provided).cloned() {
+        return Ok(Some(org));
+    }
+    if let Some((org, _)) = state.storage.validate_tenant_token(&provided) {
+        return Ok(Some(org));
+    }
+    Err(StatusCode::UNAUTHORIZED)
 }
 
 /// Reject a request that tries to act on an organization other than its authenticated tenant.
@@ -160,6 +167,9 @@ pub(crate) fn authenticated_role(state: &AppState, headers: &axum::http::HeaderM
         }
         if let Some(role) = state.tenant_roles.get(&provided) {
             return role.clone();
+        }
+        if let Some((_, role)) = state.storage.validate_tenant_token(&provided) {
+            return role;
         }
     }
     "viewer".to_string()
@@ -248,6 +258,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/repos", get(list_repos))
         .route("/api/overview", get(org_overview))
         .route("/api/export", get(export_report))
+        .route("/api/export/csv", get(export_csv))
         .route("/api/tier", get(get_tier).post(set_tier))
         .route("/api/alerts", get(list_alerts))
         .route("/api/version", get(version_info))
@@ -256,14 +267,21 @@ pub fn router(state: AppState) -> Router {
         .route("/api/webhook/test", post(test_webhook))
         .route("/api/config", get(dashboard_config))
         .route("/api/orgs", get(list_orgs))
+        .route("/api/orgs/:org", delete(delete_org))
         .route("/api/stats", get(stats))
+        .route("/api/compare", get(compare_repos))
+        .route("/api/top-findings", get(top_findings))
+        .route("/api/history", get(scan_history))
         .route("/api/health", get(detailed_health))
         .route("/api/findings", get(search_findings))
         .route("/api/repos/:repo/reports", get(list_reports))
+        .route("/api/repos/:repo/reports/:id", get(get_report))
         .route("/api/repos/:repo", delete(delete_repo))
         .route("/api/repos/:repo/drift", get(drift))
         .route("/api/repos/:repo/timeline", get(timeline))
         .route("/api/repos/:repo/remediation", get(remediation_plan))
+        .route("/api/repos/:repo/findings", get(repo_findings))
+        .route("/api/repos/:repo/summary", get(repo_summary))
         .route("/api/repos/:repo/pr-template", get(pr_template))
         .route("/api/repos/:repo/workflow", get(workflow_template))
         .route("/api/reports", post(ingest))
@@ -288,17 +306,31 @@ async fn list_repos(
     let org = authenticated_org(&state, &headers)?
         .or(q.org)
         .unwrap_or_else(|| "default".to_string());
-    state
+    let mut repos = state
         .storage
         .list_repos(&org)
-        .map(Json)
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let offset = q.offset.unwrap_or(0);
+    let limit = q.limit.unwrap_or(repos.len());
+    if offset < repos.len() {
+        repos = repos.into_iter().skip(offset).take(limit).collect();
+    } else {
+        repos.clear();
+    }
+    Ok(Json(repos))
 }
 
 #[derive(Deserialize)]
 struct TierBody {
     org: Option<String>,
     tier: String,
+}
+
+#[derive(Deserialize)]
+struct CompareQuery {
+    org: Option<String>,
+    repo1: String,
+    repo2: String,
 }
 
 #[derive(Deserialize)]
@@ -337,6 +369,76 @@ async fn detailed_health(
     })))
 }
 
+#[derive(Deserialize)]
+struct TopQuery {
+    org: Option<String>,
+    limit: Option<usize>,
+}
+
+#[derive(Deserialize)]
+struct HistoryQuery {
+    org: Option<String>,
+    limit: Option<usize>,
+}
+
+async fn scan_history(
+    State(state): State<AppState>,
+    Query(q): Query<HistoryQuery>,
+    headers: axum::http::HeaderMap,
+) -> Result<Json<Vec<crate::dashboard::ScanHistoryEntry>>, StatusCode> {
+    check_auth(&state, &headers)?;
+    let org = authenticated_org(&state, &headers)?
+        .or(q.org)
+        .unwrap_or_else(|| "default".to_string());
+    let limit = q.limit.unwrap_or(50);
+    state
+        .storage
+        .scan_history(&org, limit)
+        .map(Json)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
+}
+
+async fn top_findings(
+    State(state): State<AppState>,
+    Query(q): Query<TopQuery>,
+    headers: axum::http::HeaderMap,
+) -> Result<Json<Vec<crate::dashboard::TopFinding>>, StatusCode> {
+    check_auth(&state, &headers)?;
+    let org = authenticated_org(&state, &headers)?
+        .or(q.org)
+        .unwrap_or_else(|| "default".to_string());
+    let limit = q.limit.unwrap_or(20);
+    state
+        .storage
+        .top_findings(&org, limit)
+        .map(Json)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
+}
+
+async fn compare_repos(
+    State(state): State<AppState>,
+    Query(q): Query<CompareQuery>,
+    headers: axum::http::HeaderMap,
+) -> Result<Json<serde_json::Value>, StatusCode> {
+    check_auth(&state, &headers)?;
+    let org = authenticated_org(&state, &headers)?
+        .or(q.org)
+        .unwrap_or_else(|| "default".to_string());
+    let a = state
+        .storage
+        .list_repos(&org)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .into_iter()
+        .find(|r| r.name == q.repo1);
+    let b = state
+        .storage
+        .list_repos(&org)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .into_iter()
+        .find(|r| r.name == q.repo2);
+    Ok(Json(serde_json::json!({"repo1": a, "repo2": b})))
+}
+
 async fn stats(
     State(state): State<AppState>,
     headers: axum::http::HeaderMap,
@@ -349,6 +451,21 @@ async fn stats(
     Ok(Json(
         serde_json::json!({"orgs": orgs, "repos": repos, "reports": reports}),
     ))
+}
+
+async fn delete_org(
+    State(state): State<AppState>,
+    Path(org): Path<String>,
+    headers: axum::http::HeaderMap,
+) -> Result<StatusCode, StatusCode> {
+    check_auth(&state, &headers)?;
+    require_admin(&state, &headers)?;
+    authorize_org(&state, &headers, &org)?;
+    state
+        .storage
+        .delete_org(&org)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn list_orgs(
@@ -414,15 +531,19 @@ async fn onboard(
     if body.org.trim().is_empty() {
         return Err(StatusCode::BAD_REQUEST);
     }
-    let token = uuid::Uuid::new_v4().to_string();
+    let tier = body.tier.clone().unwrap_or_else(|| "community".to_string());
     state
         .storage
-        .set_org_tier(&body.org, body.tier.as_deref().unwrap_or("community"))
+        .set_org_tier(&body.org, &tier)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let token = state
+        .storage
+        .issue_tenant_token(&body.org, "admin")
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(Json(serde_json::json!({
         "org": body.org,
         "token": token,
-        "tier": body.tier.unwrap_or_else(|| "community".to_string()),
+        "tier": tier,
     })))
 }
 
@@ -499,6 +620,43 @@ async fn set_tier(
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
 }
 
+async fn export_csv(
+    State(state): State<AppState>,
+    Query(q): Query<OrgQuery>,
+    headers: axum::http::HeaderMap,
+) -> Result<Response, StatusCode> {
+    check_auth(&state, &headers)?;
+    let org = authenticated_org(&state, &headers)?
+        .or(q.org)
+        .unwrap_or_else(|| "default".to_string());
+    let overview = state
+        .storage
+        .org_overview(&org)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let mut csv = String::from("repo,findings,critical,moderate,last_commit,last_scanned_at\n");
+    for r in &overview.repos {
+        csv.push_str(&format!(
+            "{},{},{},{},{},{}\n",
+            r.name,
+            r.total,
+            r.critical,
+            r.moderate,
+            r.latest_commit.clone().unwrap_or_default(),
+            r.last_scanned_at.clone().unwrap_or_default()
+        ));
+    }
+    let mut resp = Response::new(csv.into());
+    resp.headers_mut()
+        .insert(header::CONTENT_TYPE, "text/csv".parse().unwrap());
+    resp.headers_mut().insert(
+        header::CONTENT_DISPOSITION,
+        format!("attachment; filename=\"pqc-guard-{}.csv\"", org)
+            .parse()
+            .unwrap(),
+    );
+    Ok(resp)
+}
+
 async fn export_report(
     State(state): State<AppState>,
     Query(q): Query<OrgQuery>,
@@ -558,6 +716,27 @@ async fn delete_repo(
         .delete_repo(&org, &repo)
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn get_report(
+    State(state): State<AppState>,
+    Path((repo, id)): Path<(String, i64)>,
+    Query(q): Query<OrgQuery>,
+    headers: axum::http::HeaderMap,
+) -> Result<Json<crate::dashboard::ReportRow>, StatusCode> {
+    check_auth(&state, &headers)?;
+    let org = authenticated_org(&state, &headers)?
+        .or(q.org)
+        .unwrap_or_else(|| "default".to_string());
+    let reports = state
+        .storage
+        .list_reports(&org, &repo)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    reports
+        .into_iter()
+        .find(|r| r.id == id)
+        .map(Json)
+        .ok_or(StatusCode::NOT_FOUND)
 }
 
 async fn list_reports(
@@ -632,6 +811,44 @@ async fn pr_template(
             crate::dashboard::StorageError::NotFound(_) => StatusCode::NOT_FOUND,
             _ => StatusCode::INTERNAL_SERVER_ERROR,
         })
+}
+
+async fn repo_summary(
+    State(state): State<AppState>,
+    Path(repo): Path<String>,
+    Query(q): Query<OrgQuery>,
+    headers: axum::http::HeaderMap,
+) -> Result<Json<Vec<crate::dashboard::PrimitiveCount>>, StatusCode> {
+    check_auth(&state, &headers)?;
+    let org = authenticated_org(&state, &headers)?
+        .or(q.org)
+        .unwrap_or_else(|| "default".to_string());
+    state
+        .storage
+        .primitive_counts(&org, &repo)
+        .map(Json)
+        .map_err(|e| match e {
+            crate::dashboard::StorageError::NotFound(_) => StatusCode::NOT_FOUND,
+            _ => StatusCode::INTERNAL_SERVER_ERROR,
+        })
+}
+
+async fn repo_findings(
+    State(state): State<AppState>,
+    Path(repo): Path<String>,
+    Query(q): Query<FindingsQuery>,
+    headers: axum::http::HeaderMap,
+) -> Result<Json<Vec<crate::dashboard::FindingHit>>, StatusCode> {
+    check_auth(&state, &headers)?;
+    let org = authenticated_org(&state, &headers)?
+        .or(q.org)
+        .unwrap_or_else(|| "default".to_string());
+    let all = state
+        .storage
+        .search_findings(&org, &q.q.clone().unwrap_or_default())
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let filtered: Vec<_> = all.into_iter().filter(|f| f.repo == repo).collect();
+    Ok(Json(filtered))
 }
 
 async fn remediation_plan(

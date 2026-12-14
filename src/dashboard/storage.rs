@@ -116,6 +116,31 @@ pub struct WorkflowTemplate {
     pub workflow: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PrimitiveCount {
+    pub primitive: String,
+    pub count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TopFinding {
+    pub repo: String,
+    pub file_path: String,
+    pub line_start: usize,
+    pub primitive: String,
+    pub risk: String,
+    pub nist_replacement: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ScanHistoryEntry {
+    pub repo: String,
+    pub commit: String,
+    pub scanned_at: String,
+    pub total: usize,
+    pub critical: usize,
+}
+
 pub struct Storage {
     conn: Mutex<Connection>,
 }
@@ -246,6 +271,12 @@ impl Storage {
                 idp_sso_url TEXT NOT NULL,
                 sp_entity_id TEXT NOT NULL,
                 certificate TEXT NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS tenant_tokens (
+                token TEXT PRIMARY KEY,
+                org TEXT NOT NULL,
+                role TEXT NOT NULL DEFAULT 'admin',
+                created_at TEXT NOT NULL
              );
              CREATE TABLE IF NOT EXISTS sso_configs (
                 org TEXT PRIMARY KEY,
@@ -426,6 +457,38 @@ impl Storage {
             })
         })?;
         Ok(cfg)
+    }
+
+    pub fn issue_tenant_token(&self, org: &str, role: &str) -> Result<String, StorageError> {
+        let token = uuid::Uuid::new_v4().to_string();
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT OR IGNORE INTO orgs(name, created_at) VALUES (?1, ?2)",
+            params![org, chrono::Utc::now().to_rfc3339()],
+        )?;
+        conn.execute(
+            "INSERT INTO tenant_tokens(token, org, role, created_at) VALUES (?1, ?2, ?3, ?4)",
+            params![token, org, role, chrono::Utc::now().to_rfc3339()],
+        )?;
+        Ok(token)
+    }
+
+    pub fn validate_tenant_token(&self, token: &str) -> Option<(String, String)> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn
+            .prepare("SELECT org, role FROM tenant_tokens WHERE token = ?1")
+            .ok()?;
+        stmt.query_row(params![token], |r| Ok((r.get(0)?, r.get(1)?)))
+            .ok()
+    }
+
+    pub fn delete_org(&self, org: &str) -> Result<(), StorageError> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute("DELETE FROM reports WHERE org = ?1", params![org])?;
+        conn.execute("DELETE FROM repos WHERE org = ?1", params![org])?;
+        conn.execute("DELETE FROM tenant_tokens WHERE org = ?1", params![org])?;
+        conn.execute("DELETE FROM orgs WHERE name = ?1", params![org])?;
+        Ok(())
     }
 
     pub fn set_org_tier(&self, org: &str, tier: &str) -> Result<(), StorageError> {
@@ -639,8 +702,10 @@ impl Storage {
         org: &str,
         repo: &str,
     ) -> Result<WorkflowTemplate, StorageError> {
-        let _ = (org, repo);
-        let yaml = r#"name: pqc-guard remediation
+        let items = self.remediation_plan(org, repo).unwrap_or_default();
+        let count = items.len();
+        let yaml = format!(
+            r#"name: pqc-guard remediation
 on:
   schedule:
     - cron: '0 0 * * 1'
@@ -648,21 +713,106 @@ on:
 jobs:
   remediate:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - name: Run pqc-guard
         uses: bigwalkdoe/pqc-guard@main
         with:
           path: .
           fail-on: never
-      - name: Open remediation PR
-        run: echo 'Automated PQC remediation PR (scaffold)'
-"#
-        .to_string();
+          output: pqc-report.json
+      - name: Open remediation PR ({count} findings)
+        env:
+          GH_TOKEN: ${{{{ secrets.GITHUB_TOKEN }}}}
+        run: |
+          gh pr create --title "PQC remediation: {count} findings in {repo}" --body-file <(cat <<'EOF'
+          ## Post-quantum remediation
+
+          Automated by pqc-guard. Findings: {count}.
+          EOF
+          ) || true
+"#,
+            count = count,
+            repo = repo
+        );
+        let _ = (org,);
         Ok(WorkflowTemplate {
             repo: repo.to_string(),
             workflow: yaml,
         })
+    }
+
+    pub fn primitive_counts(
+        &self,
+        org: &str,
+        repo: &str,
+    ) -> Result<Vec<PrimitiveCount>, StorageError> {
+        let reports = self.list_reports(org, repo)?;
+        let latest = reports
+            .first()
+            .ok_or_else(|| StorageError::NotFound("no reports".into()))?;
+        let mut map: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+        for f in &latest.report.findings {
+            *map.entry(f.primitive.clone()).or_insert(0) += 1;
+        }
+        Ok(map
+            .into_iter()
+            .map(|(k, v)| PrimitiveCount {
+                primitive: k,
+                count: v,
+            })
+            .collect())
+    }
+
+    pub fn top_findings(&self, org: &str, limit: usize) -> Result<Vec<TopFinding>, StorageError> {
+        let repos = self.list_repos(org)?;
+        let mut all = Vec::new();
+        for r in repos {
+            let reports = self.list_reports(org, &r.name)?;
+            if let Some(latest) = reports.first() {
+                for f in &latest.report.findings {
+                    all.push(TopFinding {
+                        repo: r.name.clone(),
+                        file_path: f.file_path.clone(),
+                        line_start: f.line_start,
+                        primitive: f.primitive.clone(),
+                        risk: f.risk.as_str().to_string(),
+                        nist_replacement: f.nist_replacement.clone(),
+                    });
+                }
+            }
+        }
+        // critical first
+        all.sort_by(|a, b| b.risk.cmp(&a.risk));
+        all.truncate(limit);
+        Ok(all)
+    }
+
+    pub fn scan_history(
+        &self,
+        org: &str,
+        limit: usize,
+    ) -> Result<Vec<ScanHistoryEntry>, StorageError> {
+        let repos = self.list_repos(org)?;
+        let mut entries = Vec::new();
+        for r in repos {
+            let reports = self.list_reports(org, &r.name)?;
+            for rep in reports {
+                entries.push(ScanHistoryEntry {
+                    repo: r.name.clone(),
+                    commit: rep.commit,
+                    scanned_at: rep.scanned_at,
+                    total: rep.report.counts.total,
+                    critical: rep.report.counts.critical,
+                });
+            }
+        }
+        entries.sort_by(|a, b| b.scanned_at.cmp(&a.scanned_at));
+        entries.truncate(limit);
+        Ok(entries)
     }
 
     pub fn timeline(&self, org: &str, repo: &str) -> Result<Vec<TimelinePoint>, StorageError> {
