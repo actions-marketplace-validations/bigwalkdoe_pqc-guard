@@ -166,7 +166,7 @@
         <h3>For Developers &amp; Platform Engineers</h3>
         <p>Inventory RSA/ECC in seconds. Refactor safely with MCP.</p>
         <ul>
-          <li><strong>Parallel Rust AST Engine</strong>: tree-sitter + bounded parallel workers; scans source trees in CI. See the reproducible benchmark methodology.</li>
+          <li><strong>Parallel Rust AST Engine</strong>: tree-sitter + bounded parallel workers. Reproducible benchmark: 1,000-file/11k-line corpus scanned in ~0.17s median (8-core Linux; see <code>docs/benchmark.md</code>).</li>
           <li><strong>Native MCP Server</strong> (<code>pqc-guard mcp</code>): plug into Claude Code, Cursor, or Windsurf for NIST-informed migration recipes (guidance, not a certification).</li>
           <li><strong>Zero-Config Single Binary</strong>: no venvs, no JVM bloat, no outbound data. Cargo, release binary, or GitHub Action; Homebrew formula template included.</li>
         </ul>
@@ -197,7 +197,14 @@
     </div>
     <div class="step">
       <div class="num">3</div>
-      <div><h3>Enforce: <code>pqc-guard ci --baseline</code></h3><p>Lock in your baseline CBOM. Every subsequent GitHub Actions run checks the diff so legacy cryptography never creeps back in. GitLab CI integration is planned.</p></div>
+      <div><h3>Enforce: <code>pqc-guard ci --baseline</code></h3><p>Lock in your baseline CBOM. Every subsequent run checks the diff so legacy cryptography never creeps back in.</p></div>
+    </div>
+    <div class="terminal" style="max-width:760px;margin:1rem auto 0;">
+      <div class="dim"># .github/workflows/pqc-guard.yml</div>
+      <div class="info">- uses: bigwalkdoe/pqc-guard@v0.6.0</div>
+      <div class="info">  with:</div>
+      <div class="info">    path: .</div>
+      <div class="info">    baseline: .github/pqc-baseline.json</div>
     </div>
   </div>
 </section>
