@@ -2,3 +2,7 @@
 /target
 *.cbom.json
 *.sarif
+.vercel
+
+/docs/superpowers/
+/docs/show-hn-draft.md
