@@ -174,6 +174,30 @@ async function scanContainer() {
   <button onclick="onboard()">Create</button>
   <div id="onboardresult"></div>
 </div>
+<div class="card">
+  <h2>Ingest scan report</h2>
+  <input id="ingestorg" placeholder="org" style="width:120px;" />
+  <input id="ingestrepo" placeholder="repo" style="width:120px;" />
+  <input id="ingestcommit" placeholder="commit" style="width:120px;" />
+  <input type="file" id="ingestfile" accept="application/json" />
+  <button onclick="ingestReport()">Upload</button>
+  <div id="ingestresult" class="muted" style="margin-top:0.5rem;"></div>
+</div>
+<script>
+async function ingestReport() {
+  const org = (document.getElementById('ingestorg').value || 'default').trim();
+  const repo = (document.getElementById('ingestrepo').value || '').trim();
+  const commit = (document.getElementById('ingestcommit').value || 'manual').trim();
+  const file = document.getElementById('ingestfile').files[0];
+  if (!repo || !file) { alert('repo and file required'); return; }
+  const text = await file.text();
+  let report;
+  try { report = JSON.parse(text); } catch (e) { alert('invalid JSON'); return; }
+  const r = await fetch('/api/reports', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ org, repo, commit, report }) });
+  document.getElementById('ingestresult').textContent = r.ok ? 'Ingested' : ('Failed: ' + r.status);
+  if (r.ok) { loadOverview(); loadRepos(); }
+}
+</script>
 <script>
 async function onboard() {
   const org = document.getElementById('onboardorg').value;
