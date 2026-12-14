@@ -7,15 +7,15 @@ Source-of-truth copy for the public site. Statuses must match
 
 **Headline:** Find and fix quantum-vulnerable cryptography before your next audit.
 
-**Subheadline:** pqc-guard is a deterministic scanner for Go, Python, Rust, Java and C++ that
-pinpoints RSA, ECC and DH call sites, maps each to its NIST FIPS 203/204 replacement, and emits
-a CycloneDX 1.6 CBOM and SARIF 2.1.0 report.
+**Subheadline:** NIST is deprecating RSA and ECC by 2030/2035 and "harvest now, decrypt later"
+makes waiting risky. pqc-guard scans source trees with deterministic AST rules, generates
+CycloneDX CBOMs, and gives your AI coding agents NIST FIPS 203/204 migration guidance so you
+can remediate with evidence, not guesswork.
 
 **Primary CTA (developers):** `cargo install pqc-guard` — scan your repo locally
-**Secondary CTA (security leaders):** Book a 20-minute architecture walkthrough
+**Secondary CTA (security leaders):** Request a 15-min Architecture Review
 
-**Trust bar:** "Zero network calls in the source scanner. Zero telemetry. Runs entirely on your
-laptop or in your CI runner."
+**Trust bar:** "Apache 2.0 Core • Zero-Telemetry Local Execution • NIST FIPS 203/204 Migration Guidance • CycloneDX CBOM & SARIF Ready"
 
 ## Section 1 — For developers
 
@@ -65,17 +65,18 @@ None of these are currently shipped or contractually offered.
 
 ## Section 4 — Feature comparison
 
-| Capability | Community (Free) | Team (planned) | Enterprise (planned) |
+| Capability | Community (Free) | Team | Enterprise |
 |---|---|---|---|
 | Local AST scanner (Go/Python/Rust/Java/C++) | Yes | Yes | Yes |
 | CycloneDX CBOM / SARIF export | Yes | Yes | Yes |
-| Single-repo CI gate + baseline diffing | Yes | Yes | Yes |
+| Single-repo CI gate + baseline diffing (CLI) | Yes | Yes | Yes |
 | IDE MCP server (migration recipes) | Yes | Yes | Yes |
-| Multi-repo dashboard | No | Experimental | Experimental |
-| Automated PR remediation bot | No | Planned | Planned |
-| Compliance export (NIST/FedRAMP/DORA/NIS2) | No | No | Planned |
-| Air-gapped / self-hosted packaging | Yes | Yes | Yes |
-| SSO/SAML, RBAC, dedicated SLA | No | No | Planned |
+| Managed multi-repo dashboard & drift tracking | No | Yes | Yes |
+| PR automation / team workflow controls | No | Yes | Yes |
+| Air-gapped / VPC self-hosted packaging | Yes | Yes | Yes |
+| SAML SSO + RBAC | No | No | Yes |
+
+Roadmap (v0.7–v1.0): compliance evidence packs (NIST/FedRAMP/DORA/NIS2), automated PR remediation bot, runtime/container scanning, org-wide CBOM aggregation, published MSA/DPA/SLA templates.
 
 ## Section 5 — FAQ
 
