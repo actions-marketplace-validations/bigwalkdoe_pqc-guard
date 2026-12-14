@@ -164,7 +164,7 @@ cargo build --release --features dashboard
 ```
 
 ### Contributing
-See [CONTRIBUTING.md](CONTRIBUTING.md). Design specs and plans live in `docs/superpowers/specs/` and `docs/superpowers/plans/`.
+See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Links
 
