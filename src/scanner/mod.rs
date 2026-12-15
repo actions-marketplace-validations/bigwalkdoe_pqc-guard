@@ -721,6 +721,16 @@ fn scan_cert_file(root: &Path, path: &Path) -> FileOutcome {
     let mut findings = Vec::new();
     let mut parsed_any = false;
 
+    // Certificate files can also contain private keys or other secrets. Scan the PEM text with
+    // the secret rules as well so `.pem`/`.crt`/`.cer` files are not a blind spot. Findings only
+    // carry the redacted marker, never key material.
+    if let Ok(text) = std::str::from_utf8(&bytes) {
+        findings.extend(crate::scanner::secrets::scan_secrets(
+            Path::new(&rel_path),
+            text,
+        ));
+    }
+
     // Try PEM (possibly multiple certs).
     let mut remaining = bytes.as_slice();
     while !remaining.is_empty() {
@@ -757,7 +767,7 @@ fn scan_cert_file(root: &Path, path: &Path) -> FileOutcome {
         }
     }
 
-    if !parsed_any {
+    if !parsed_any && findings.is_empty() {
         return FileOutcome::skipped(format!("{rel_path}: unsupported file type"));
     }
     FileOutcome {

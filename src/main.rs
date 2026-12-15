@@ -221,10 +221,24 @@ fn run_scan(args: ScanArgs) -> Result<ExitCode> {
     })
 }
 
+fn reject_partial_comparison(report: &ScanReport) -> Option<ExitCode> {
+    if report.partial {
+        eprintln!(
+            "error: comparison inconclusive: scan coverage is partial; increase the resource limits and rescan"
+        );
+        Some(ExitCode::from(2))
+    } else {
+        None
+    }
+}
+
 fn run_verify(args: CompareArgs) -> Result<ExitCode> {
     let baseline = load_baseline(&args.baseline)?;
     let report = scan_directory(&args.path)?;
     print_warnings(&report);
+    if let Some(code) = reject_partial_comparison(&report) {
+        return Ok(code);
+    }
     let comparison = compare(&report, &baseline);
 
     if !baseline.findings.is_empty()
@@ -255,6 +269,9 @@ fn run_ci(args: CompareArgs) -> Result<ExitCode> {
     let baseline = load_baseline(&args.baseline)?;
     let report = scan_directory(&args.path)?;
     print_warnings(&report);
+    if let Some(code) = reject_partial_comparison(&report) {
+        return Ok(code);
+    }
     let comparison = compare(&report, &baseline);
 
     print_counts(&baseline, &comparison);
