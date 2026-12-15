@@ -4,6 +4,7 @@ pub mod config;
 pub mod paystack;
 pub mod sso;
 pub mod storage;
+pub mod stripe;
 pub mod ui;
 
 pub use api::AppState;

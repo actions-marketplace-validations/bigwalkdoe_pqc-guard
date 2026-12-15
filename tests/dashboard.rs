@@ -98,3 +98,20 @@ fn drift_requires_two_reports() {
     let err = storage.drift("default", "repo1", None, None).unwrap_err();
     assert!(matches!(err, StorageError::NotFound(_)));
 }
+
+#[test]
+fn org_aggregate_combines_reports_across_repos() {
+    let storage = Storage::open_in_memory().unwrap();
+    let r1 = report(vec![finding("a", "a.go", 1)]);
+    let r2 = report(vec![finding("b", "b.go", 2), finding("c", "c.go", 3)]);
+    storage
+        .insert_report("default", "repo1", "c1", None, &r1)
+        .unwrap();
+    storage
+        .insert_report("default", "repo2", "c2", None, &r2)
+        .unwrap();
+    let agg = storage.org_aggregate("default").unwrap();
+    assert_eq!(agg.len(), 2);
+    let total: usize = agg.iter().map(|r| r.report.findings.len()).sum();
+    assert_eq!(total, 3);
+}
