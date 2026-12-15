@@ -59,6 +59,10 @@ struct ScanArgs {
     /// Exit non-zero when findings match this threshold.
     #[arg(long, value_enum, default_value_t = FailOn::Never)]
     fail_on: FailOn,
+
+    /// JSON file containing occurrence-scoped suppressions: [{"fingerprint":"...","rule_id":"...","reason":"..."}]
+    #[arg(long)]
+    suppress: Option<PathBuf>,
 }
 
 #[derive(Debug, Args)]
@@ -123,6 +127,9 @@ struct IngestArgs {
 struct ScanTlsArgs {
     /// host:port endpoint.
     endpoint: String,
+    /// Output format.
+    #[arg(long, value_enum, default_value_t = Format::Table)]
+    format: Format,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -175,7 +182,11 @@ fn run() -> Result<ExitCode> {
 }
 
 fn run_scan(args: ScanArgs) -> Result<ExitCode> {
-    let report = scan_directory(&args.path)?;
+    let mut report = scan_directory(&args.path)?;
+    if let Some(path) = &args.suppress {
+        let suppressions = pqc_guard::scanner::load_suppressions(path)?;
+        pqc_guard::scanner::apply_suppressions(&mut report, &suppressions);
+    }
     let report = match args.min_severity {
         MinSeverity::All => report,
         MinSeverity::Critical => filter_critical(&report),
@@ -334,25 +345,42 @@ fn run_ingest(args: IngestArgs) -> Result<ExitCode> {
 fn run_scan_tls(args: ScanTlsArgs) -> Result<ExitCode> {
     match pqc_guard::scanner::tls_endpoint::scan_endpoint(&args.endpoint) {
         Ok(scan) => {
-            println!(
-                "probe: method={} protocol={} cipher={} group={} state={:?}",
-                scan.probe.method,
-                scan.probe.protocol.as_deref().unwrap_or("indeterminate"),
-                scan.probe.cipher.as_deref().unwrap_or("indeterminate"),
-                scan.probe
-                    .key_exchange_group
-                    .as_deref()
-                    .unwrap_or("indeterminate"),
-                scan.probe.state
-            );
-            if scan.findings.is_empty() {
-                println!(
-                    "No classical certificate or key-exchange crypto detected on {} (indeterminate fields are not PQC proof)",
-                    args.endpoint
-                );
+            if matches!(args.format, Format::Json) {
+                let out = serde_json::json!({
+                    "endpoint": scan.probe.endpoint,
+                    "probe": {
+                        "method": scan.probe.method,
+                        "scope": "single_negotiated_session",
+                        "protocol": scan.probe.protocol,
+                        "cipher": scan.probe.cipher,
+                        "key_exchange_group": scan.probe.key_exchange_group,
+                        "state": scan.probe.state,
+                    },
+                    "findings": scan.findings,
+                    "note": "Indeterminate probe fields are not proof of post-quantum readiness; results describe one negotiated session, not endpoint capability."
+                });
+                println!("{}", serde_json::to_string_pretty(&out)?);
             } else {
-                for f in &scan.findings {
-                    println!("{} {} {}", f.file_path, f.risk.as_str(), f.primitive);
+                println!(
+                    "probe: method={} protocol={} cipher={} group={} state={:?}",
+                    scan.probe.method,
+                    scan.probe.protocol.as_deref().unwrap_or("indeterminate"),
+                    scan.probe.cipher.as_deref().unwrap_or("indeterminate"),
+                    scan.probe
+                        .key_exchange_group
+                        .as_deref()
+                        .unwrap_or("indeterminate"),
+                    scan.probe.state
+                );
+                if scan.findings.is_empty() {
+                    println!(
+                        "No classical certificate or key-exchange crypto detected on {} (indeterminate fields are not PQC proof)",
+                        args.endpoint
+                    );
+                } else {
+                    for f in &scan.findings {
+                        println!("{} {} {}", f.file_path, f.risk.as_str(), f.primitive);
+                    }
                 }
             }
             Ok(ExitCode::SUCCESS)

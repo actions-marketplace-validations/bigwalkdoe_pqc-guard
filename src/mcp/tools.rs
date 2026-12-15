@@ -88,7 +88,7 @@ pub fn scan_codebase_impl(req: &ScanRepoRequest) -> Result<String, String> {
 
 /// Scan using an explicit root allow-list. The path is canonicalized before the walker runs and
 /// the walker never follows symlinks, so a nested symlink cannot escape the approved tree.
-pub(crate) fn scan_codebase_with_roots(
+pub fn scan_codebase_with_roots(
     req: &ScanRepoRequest,
     roots: &[std::path::PathBuf],
 ) -> Result<String, String> {
@@ -303,5 +303,30 @@ mod boundary_tests {
         );
         let _ = fs::remove_dir_all(&root);
         let _ = fs::remove_dir_all(&outside);
+    }
+
+    #[test]
+    fn missing_path_is_rejected() {
+        let root =
+            std::env::temp_dir().join(format!("pqc-guard-missing-root-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let allowed = roots(&root);
+        let missing = root.join("nope");
+        let err = authorize_path_with_roots(&missing.display().to_string(), &allowed).unwrap_err();
+        assert!(err.contains("invalid path"), "{err}");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn scan_rejects_path_outside_root_even_if_named_similarly() {
+        let base = std::env::temp_dir().join(format!("pqc-guard-prefix-{}", std::process::id()));
+        let root = base.join("root");
+        let outside = base.join("root-evil");
+        fs::create_dir_all(&root).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        let allowed = roots(&root);
+        let err = authorize_path_with_roots(&outside.display().to_string(), &allowed).unwrap_err();
+        assert!(err.contains("outside authorized workspace roots"), "{err}");
+        let _ = fs::remove_dir_all(&base);
     }
 }

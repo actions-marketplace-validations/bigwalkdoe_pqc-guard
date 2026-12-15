@@ -54,7 +54,7 @@ cd pqc-guard
 cargo build --release
 ```
 
-The binary has no runtime services and no network calls. Scanning is local and repeatable.
+The scanner has no runtime services. Local scan modes make no network calls; `scan-tls` connects to the target endpoint you specify.
 
 ---
 
@@ -110,7 +110,10 @@ pqc-guard scan . --format sarif --output pqc-guard.sarif
 pqc-guard ci . --baseline .github/pqc-baseline.json
 
 # Probe a live TLS endpoint
-pqc-guard scan-tls example.com:443
+pqc-guard scan-tls example.com:443 --format json
+
+# Suppress a reviewed occurrence (fingerprint-scoped, auditable)
+pqc-guard scan . --suppress .pqc-guard-suppress.json
 
 # Secret scanning (automatic during scan)
 pqc-guard scan . --format table  # includes secret findings
