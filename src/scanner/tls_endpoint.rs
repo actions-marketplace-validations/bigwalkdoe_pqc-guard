@@ -232,13 +232,25 @@ fn group_is_post_quantum(group: &str) -> bool {
 }
 
 /// Extract the negotiated group from an `openssl s_client` transcript, if present.
+/// OpenSSL output varies by version/protocol ("Server Temp Key", "Peer Temp Key",
+/// "Negotiated TLS1.3 group", "Negotiated Groups" etc.).
 fn parse_server_temp_key(text: &str) -> Option<String> {
+    let prefixes = [
+        "Server Temp Key:",
+        "Peer Temp Key:",
+        "Negotiated TLS1.3 group:",
+        "Negotiated group:",
+        "Negotiated Groups:",
+        "Shared groups:",
+    ];
     text.lines().find_map(|line| {
-        line.trim()
-            .strip_prefix("Server Temp Key:")
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
+        let line = line.trim();
+        prefixes.iter().find_map(|prefix| {
+            line.strip_prefix(prefix)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+        })
     })
 }
 
@@ -303,6 +315,15 @@ mod tests {
     #[test]
     fn detects_negotiated_group_when_reported() {
         let text = "Server Temp Key: X25519, 253 bits\n";
+        assert_eq!(
+            parse_server_temp_key(text),
+            Some("X25519, 253 bits".to_string())
+        );
+    }
+
+    #[test]
+    fn detects_peer_temp_key_format() {
+        let text = "Peer Temp Key: X25519, 253 bits\n";
         assert_eq!(
             parse_server_temp_key(text),
             Some("X25519, 253 bits".to_string())
