@@ -45,6 +45,18 @@ fn skips_huge_binary_and_invalid_utf8_files() {
 }
 
 #[test]
+fn oversized_unknown_file_is_reported_as_skipped() {
+    let dir = tempdir("oversized-unknown");
+    // Unknown extension + over MAX_FILE_SIZE: must not be silently ignored.
+    fs::write(dir.join("blob.dat"), vec![b'a'; 1024 * 1024 + 1]).unwrap();
+    let r = scan_directory(&dir).unwrap();
+    assert_eq!(r.files_scanned, 0);
+    assert_eq!(r.files_skipped, 1);
+    assert!(r.warnings.iter().any(|w| w.contains("blob.dat") && w.contains("skipped")), "{:?}", r.warnings);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn ignores_vendor_directories_and_unsupported_files() {
     let dir = tempdir("vendor");
     fs::create_dir_all(dir.join("node_modules")).unwrap();
