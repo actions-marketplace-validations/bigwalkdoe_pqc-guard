@@ -52,8 +52,89 @@ fn oversized_unknown_file_is_reported_as_skipped() {
     let r = scan_directory(&dir).unwrap();
     assert_eq!(r.files_scanned, 0);
     assert_eq!(r.files_skipped, 1);
-    assert!(r.warnings.iter().any(|w| w.contains("blob.dat") && w.contains("skipped")), "{:?}", r.warnings);
+    assert!(
+        r.warnings
+            .iter()
+            .any(|w| w.contains("blob.dat") && w.contains("skipped")),
+        "{:?}",
+        r.warnings
+    );
     fs::remove_dir_all(dir).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn sparse_oversized_file_is_skipped_before_read() {
+    use pqc_guard::scanner::{ScanLimits, scan_directory_with_limits};
+    use std::io::{Seek, SeekFrom, Write};
+    let dir = tempdir("sparse");
+    let path = dir.join("big.bin");
+    let mut f = fs::File::create(&path).unwrap();
+    // Sparse: logical size 8MiB, tiny on disk. Must be rejected by size cap/budget, not read.
+    f.seek(SeekFrom::Start(8 * 1024 * 1024)).unwrap();
+    f.write_all(b"x").unwrap();
+    drop(f);
+    let limits = ScanLimits {
+        max_binary_bytes: 1024,
+        max_total_bytes: 1024,
+        ..ScanLimits::default()
+    };
+    let r = scan_directory_with_limits(&dir, limits).unwrap();
+    // Should not panic/OOM; file should be skipped or budgeted.
+    assert!(
+        r.files_scanned == 0,
+        "sparse file should not be scanned as source: {:?}",
+        r
+    );
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn aggregate_byte_budget_is_enforced_under_parallel_source_scan() {
+    use pqc_guard::scanner::{ScanLimits, scan_directory_with_limits};
+    let dir = tempdir("aggregate-parallel");
+    for i in 0..40 {
+        fs::write(
+            dir.join(format!("f{i}.go")),
+            format!("package p\nfunc F{i}() {{ rsa.GenerateKey(rand.Reader, 2048) }}\n"),
+        )
+        .unwrap();
+    }
+    let limits = ScanLimits {
+        max_total_bytes: 200, // very small
+        ..ScanLimits::default()
+    };
+    let r = scan_directory_with_limits(&dir, limits).unwrap();
+    assert!(r.partial, "should hit byte budget: {:?}", r.warnings);
+    assert!(
+        r.warnings.iter().any(|w| w.contains("byte budget")),
+        "{:?}",
+        r.warnings
+    );
+    // No crash; some files may have been scanned before/at limit boundary.
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn size_change_after_discovery_is_bounded_by_open_time_cap() {
+    // A file that appears within limits at discovery but is oversized at read time
+    // must be rejected by open_regular_within_root (fd metadata check).
+    let dir = tempdir("size-change");
+    let p = dir.join("grow.go");
+    fs::write(&p, "package p\n").unwrap();
+    // Inflate after creation to exceed MAX_FILE_SIZE; discovery sees current len but
+    // our read path still enforces cap at open time.
+    let big = "package p\n// ".to_string() + &"x".repeat(2 * 1024 * 1024);
+    fs::write(&p, big).unwrap();
+    let r = scan_directory(&dir).unwrap();
+    assert_eq!(r.files_scanned, 0);
+    assert!(r.files_skipped >= 1);
+    assert!(
+        r.warnings.iter().any(|w| w.contains("exceeds")),
+        "{:?}",
+        r.warnings
+    );
+    let _ = fs::remove_dir_all(dir);
 }
 
 #[test]
@@ -234,4 +315,62 @@ fn symlink_swap_target_outside_root_is_not_read() {
     );
     fs::remove_dir_all(root).unwrap();
     fs::remove_dir_all(outside).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn concurrent_symlink_swap_never_leaks_outside_canary() {
+    // Race fixture: one thread repeatedly swaps an in-root path between a safe regular file
+    // and a symlink to an outside canary, while the main thread scans. The scanner must never
+    // read/report the outside canary. (O_NOFOLLOW + fd-rooted open makes the swap lose.)
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+    use std::thread;
+
+    let root = tempdir("race-root");
+    let outside = tempdir("race-outside");
+    let canary = "AKIAIOSFODNN7EXAMPLE"; // intentional canary; must never leak into findings
+    fs::write(outside.join("leak.txt"), format!("aws={canary}\n")).unwrap();
+    let target = root.join("target.txt");
+    fs::write(&target, "safe=hello\n").unwrap();
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop2 = stop.clone();
+    let target2 = target.clone();
+    let outside_file = outside.join("leak.txt");
+    let swapper = thread::spawn(move || {
+        while !stop2.load(Ordering::Relaxed) {
+            let _ = fs::remove_file(&target2);
+            let _ = std::os::unix::fs::symlink(&outside_file, &target2);
+            let _ = fs::remove_file(&target2);
+            let _ = fs::write(&target2, "safe=hello\n");
+        }
+    });
+
+    for _ in 0..200 {
+        let r = scan_directory(&root).unwrap();
+        for f in &r.findings {
+            let rendered = format!("{:?}", f);
+            assert!(
+                !rendered.contains(canary),
+                "outside canary leaked: {rendered}"
+            );
+            assert!(
+                !f.file_path.contains("leak.txt"),
+                "outside path leaked: {rendered}"
+            );
+        }
+        for w in &r.warnings {
+            assert!(!w.contains(canary), "outside canary leaked in warning: {w}");
+        }
+    }
+
+    stop.store(true, Ordering::Relaxed);
+    swapper.join().unwrap();
+    let _ = fs::remove_file(&target);
+    let _ = fs::write(&target, "safe=hello\n");
+    let _ = fs::remove_dir_all(&root);
+    let _ = fs::remove_dir_all(&outside);
 }

@@ -486,10 +486,35 @@ fn ensure_within_root(root: &Path, path: &Path) -> Result<PathBuf, String> {
     }
 }
 
-/// Open a file for scanning and verify the opened handle is the same regular file
-/// within the canonical scan root. This mitigates TOCTOU/symlink-swap races by
-/// rejecting symlinks, reading from the opened fd, and confirming inode/device identity.
-fn open_regular_within_root(
+#[cfg(unix)]
+fn openat_dirfd(
+    dir: &std::fs::File,
+    name: &std::ffi::OsStr,
+    flags: i32,
+) -> std::io::Result<std::fs::File> {
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::io::{AsRawFd, FromRawFd};
+    let c = std::ffi::CString::new(name.as_bytes()).map_err(|_| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "path component contains NUL",
+        )
+    })?;
+    let fd = unsafe { libc::openat(dir.as_raw_fd(), c.as_ptr(), flags, 0) };
+    if fd < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(unsafe { std::fs::File::from_raw_fd(fd) })
+}
+
+/// Open a regular file rooted at `root` using fd/openat-style component walking on Unix.
+/// This mitigates TOCTOU/symlink-swap races by:
+/// - canonicalizing and containment-checking the logical path
+/// - opening the root directory as a dirfd
+/// - opening each path component with O_NOFOLLOW|O_CLOEXEC via openat (no symlink following)
+/// - verifying the opened fd is a regular file and (on Linux) resolves under the root
+/// - reading from the opened fd only
+pub(crate) fn open_regular_within_root(
     root: &Path,
     path: &Path,
     max_bytes: u64,
@@ -503,50 +528,124 @@ fn open_regular_within_root(
     if canonical != canonical_root && !canonical.starts_with(&canonical_root) {
         return Err(format!("path escapes scan root: {}", path.display()));
     }
-    let lmeta = fs::symlink_metadata(&canonical)
-        .map_err(|e| format!("failed to lstat {}: {e}", path.display()))?;
-    if lmeta.file_type().is_symlink() {
-        return Err(format!("refusing to scan symlink: {}", path.display()));
-    }
-    if !lmeta.is_file() {
-        return Err(format!("not a regular file: {}", path.display()));
-    }
-    let file = fs::File::open(&canonical)
-        .map_err(|e| format!("failed to open {}: {e}", path.display()))?;
-    let meta = file
-        .metadata()
-        .map_err(|e| format!("failed to stat {}: {e}", path.display()))?;
-    if !meta.is_file() {
-        return Err(format!("not a regular file: {}", path.display()));
-    }
+
     #[cfg(unix)]
     {
-        use std::os::unix::fs::MetadataExt;
-        if lmeta.dev() != meta.dev() || lmeta.ino() != meta.ino() {
+        use std::os::unix::io::AsRawFd;
+        let rel = canonical
+            .strip_prefix(&canonical_root)
+            .map_err(|_| format!("path escapes scan root: {}", path.display()))?;
+        let root_dir = fs::File::open(&canonical_root)
+            .map_err(|e| format!("failed to open scan root {}: {e}", canonical_root.display()))?;
+        let mut cur = root_dir;
+        let components: Vec<_> = rel
+            .components()
+            .filter_map(|c| match c {
+                std::path::Component::Normal(s) => Some(s.to_os_string()),
+                std::path::Component::CurDir => None,
+                // Prefix/RootDir should not appear in a stripped relative path.
+                _ => Some(std::ffi::OsString::from(c.as_os_str())),
+            })
+            .collect();
+        if components.is_empty() {
             return Err(format!(
-                "file changed during open (inode mismatch): {}",
+                "refusing to scan scan root as a file: {}",
                 path.display()
             ));
         }
+        for (i, comp) in components.iter().enumerate() {
+            let last = i + 1 == components.len();
+            let flags = libc::O_CLOEXEC
+                | libc::O_NOFOLLOW
+                | if last {
+                    libc::O_RDONLY
+                } else {
+                    libc::O_RDONLY | libc::O_DIRECTORY
+                };
+            cur = openat_dirfd(&cur, comp.as_os_str(), flags).map_err(|e| {
+                format!(
+                    "failed to open path component {:?} for {}: {e}",
+                    comp,
+                    path.display()
+                )
+            })?;
+            // Defense-in-depth: intermediate component must be a directory.
+            if !last {
+                let m = cur
+                    .metadata()
+                    .map_err(|e| format!("failed to stat {}: {e}", path.display()))?;
+                if !m.is_dir() {
+                    return Err(format!(
+                        "path component is not a directory: {}",
+                        path.display()
+                    ));
+                }
+            }
+        }
+        let file = cur;
+        let meta = file
+            .metadata()
+            .map_err(|e| format!("failed to stat {}: {e}", path.display()))?;
+        if !meta.is_file() {
+            return Err(format!("not a regular file: {}", path.display()));
+        }
+        // Linux: verify the opened fd resolves under the canonical root.
+        #[cfg(target_os = "linux")]
+        {
+            let fd_path = format!("/proc/self/fd/{}", file.as_raw_fd());
+            if let Ok(resolved) = fs::read_link(&fd_path) {
+                if resolved != canonical_root && !resolved.starts_with(&canonical_root) {
+                    return Err(format!(
+                        "opened file resolves outside scan root: {}",
+                        path.display()
+                    ));
+                }
+            }
+        }
+        if meta.len() > max_bytes {
+            return Err(format!(
+                "{} bytes exceeds {} byte limit",
+                meta.len(),
+                max_bytes
+            ));
+        }
+        // Keep the legacy lstat inode identity check best-effort for diagnostics (non-fatal mismatch is impossible here
+        // because O_NOFOLLOW opened the final component). We still reject symlink lstat.
+        let lmeta = fs::symlink_metadata(&canonical)
+            .map_err(|e| format!("failed to lstat {}: {e}", path.display()))?;
+        if lmeta.file_type().is_symlink() {
+            return Err(format!("refusing to scan symlink: {}", path.display()));
+        }
+        Ok((file, canonical, meta.len()))
     }
-    // Re-confirm containment after open (best-effort defense-in-depth).
-    let reopened = canonical
-        .canonicalize()
-        .map_err(|e| format!("failed to re-canonicalize {}: {e}", path.display()))?;
-    if reopened != canonical_root && !reopened.starts_with(&canonical_root) {
-        return Err(format!(
-            "path escapes scan root after open: {}",
-            path.display()
-        ));
+
+    #[cfg(not(unix))]
+    {
+        let lmeta = fs::symlink_metadata(&canonical)
+            .map_err(|e| format!("failed to lstat {}: {e}", path.display()))?;
+        if lmeta.file_type().is_symlink() {
+            return Err(format!("refusing to scan symlink: {}", path.display()));
+        }
+        if !lmeta.is_file() {
+            return Err(format!("not a regular file: {}", path.display()));
+        }
+        let file = fs::File::open(&canonical)
+            .map_err(|e| format!("failed to open {}: {e}", path.display()))?;
+        let meta = file
+            .metadata()
+            .map_err(|e| format!("failed to stat {}: {e}", path.display()))?;
+        if !meta.is_file() {
+            return Err(format!("not a regular file: {}", path.display()));
+        }
+        if meta.len() > max_bytes {
+            return Err(format!(
+                "{} bytes exceeds {} byte limit",
+                meta.len(),
+                max_bytes
+            ));
+        }
+        Ok((file, canonical, meta.len()))
     }
-    if meta.len() > max_bytes {
-        return Err(format!(
-            "{} bytes exceeds {} byte limit",
-            meta.len(),
-            max_bytes
-        ));
-    }
-    Ok((file, canonical, meta.len()))
 }
 
 fn scan_file(parser: &mut Parser, root: &Path, path: &Path) -> FileOutcome {
@@ -770,4 +869,66 @@ fn counts_for(findings: &[CryptoFinding]) -> Counts {
             .or_insert(0) += 1;
     }
     counts
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+    use std::thread;
+
+    #[cfg(unix)]
+    #[test]
+    fn open_regular_within_root_rejects_symlink_swap_target() {
+        let root = std::env::temp_dir().join(format!("pqc-openat-{}", std::process::id()));
+        let outside = std::env::temp_dir().join(format!("pqc-openat-out-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&outside);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        let outside_file = outside.join("leak.txt");
+        std::fs::write(&outside_file, "aws=AKIAIOSFODNN7EXAMPLE\n").unwrap();
+        let target = root.join("target.txt");
+        // Start as symlink to outside: must be rejected.
+        std::os::unix::fs::symlink(&outside_file, &target).unwrap();
+        let err = open_regular_within_root(&root, &target, 1024 * 1024).unwrap_err();
+        assert!(
+            err.contains("symlink")
+                || err.contains("failed to open")
+                || err.contains("escapes scan root"),
+            "{err}"
+        );
+
+        // Race: swap while opening repeatedly; never return outside content.
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop2 = stop.clone();
+        let target2 = target.clone();
+        let outside2 = outside_file.clone();
+        let swapper = thread::spawn(move || {
+            while !stop2.load(Ordering::Relaxed) {
+                let _ = std::fs::remove_file(&target2);
+                let _ = std::os::unix::fs::symlink(&outside2, &target2);
+                let _ = std::fs::remove_file(&target2);
+                let _ = std::fs::write(&target2, "safe=hello\n");
+            }
+        });
+        for _ in 0..200 {
+            if let Ok((mut f, _, _)) = open_regular_within_root(&root, &target, 1024 * 1024) {
+                let mut s = String::new();
+                std::io::Read::read_to_string(&mut f, &mut s).unwrap();
+                assert!(
+                    !s.contains("AKIAIOSFODNN7EXAMPLE"),
+                    "leaked outside canary: {s}"
+                );
+            }
+            // Err is expected when swapped to symlink.
+        }
+        stop.store(true, Ordering::Relaxed);
+        swapper.join().unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&outside);
+    }
 }

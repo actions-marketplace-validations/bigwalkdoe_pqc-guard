@@ -11,4 +11,5 @@ description = "Intentional redaction canary fixtures"
 paths = [
   '''tests/redaction_canary\.rs''',
   '''tests/walker\.rs''',
+  '''src/scanner/mod\.rs''',
 ]
