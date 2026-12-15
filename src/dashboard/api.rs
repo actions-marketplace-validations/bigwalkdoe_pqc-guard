@@ -258,7 +258,10 @@ pub fn router(state: AppState) -> Router {
         .route("/api/repos", get(list_repos))
         .route("/api/overview", get(org_overview))
         .route("/api/org/aggregate", get(org_aggregate))
-        .route("/api/compliance/evidence-pack", get(compliance_evidence_pack))
+        .route(
+            "/api/compliance/evidence-pack",
+            get(compliance_evidence_pack),
+        )
         .route("/api/export", get(export_report))
         .route("/api/export/csv", get(export_csv))
         .route("/api/tier", get(get_tier).post(set_tier))
@@ -752,7 +755,11 @@ async fn org_aggregate(
     let org = authenticated_org(&state, &headers)?
         .or(q.org)
         .unwrap_or_else(|| "default".to_string());
-    crate::dashboard::billing::require_min_tier(&state, &org, crate::dashboard::billing::Tier::Team)?;
+    crate::dashboard::billing::require_min_tier(
+        &state,
+        &org,
+        crate::dashboard::billing::Tier::Team,
+    )?;
     state
         .storage
         .org_aggregate(&org)
@@ -776,9 +783,19 @@ async fn compliance_evidence_pack(
     let org = authenticated_org(&state, &headers)?
         .or(q.org)
         .unwrap_or_else(|| "default".to_string());
-    crate::dashboard::billing::require_min_tier(&state, &org, crate::dashboard::billing::Tier::Team)?;
-    let overview = state.storage.org_overview(&org).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    let reports = state.storage.org_aggregate(&org).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    crate::dashboard::billing::require_min_tier(
+        &state,
+        &org,
+        crate::dashboard::billing::Tier::Team,
+    )?;
+    let overview = state
+        .storage
+        .org_overview(&org)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let reports = state
+        .storage
+        .org_aggregate(&org)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let generated_at = chrono::Utc::now().to_rfc3339();
     let mut manifest = serde_json::json!({
         "org": org,
@@ -787,11 +804,13 @@ async fn compliance_evidence_pack(
         "reports": reports,
     });
     let body = serde_json::to_vec(&manifest).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    let secret = std::env::var("EVIDENCE_SIGNING_SECRET").unwrap_or_else(|_| "dev-evidence-secret".to_string());
+    let secret = std::env::var("EVIDENCE_SIGNING_SECRET")
+        .unwrap_or_else(|_| "dev-evidence-secret".to_string());
     let signature = sign_evidence_pack(&body, &secret);
     manifest["signature"] = serde_json::json!(signature);
     manifest["signature_alg"] = serde_json::json!("hmac-sha256");
-    Ok(Json(manifest))}
+    Ok(Json(manifest))
+}
 
 async fn delete_repo(
     State(state): State<AppState>,
@@ -924,7 +943,10 @@ async fn pr_remediation(
     let org = authenticated_org(&state, &headers)?
         .or(q.org)
         .unwrap_or_else(|| "default".to_string());
-    let reports = state.storage.list_reports(&org, &repo).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let reports = state
+        .storage
+        .list_reports(&org, &repo)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let latest = reports.first().ok_or(StatusCode::NOT_FOUND)?;
     let current = latest.report.findings.len();
     let baseline = reports.get(1).map(|r| r.report.findings.len()).unwrap_or(0);
@@ -1184,10 +1206,21 @@ mod tests {
     fn tier_enforcement_blocks_community_org() {
         let st = state(None, false);
         st.storage.set_org_tier("acme", "community").unwrap();
-        let res = crate::dashboard::billing::require_min_tier(&st, "acme", crate::dashboard::billing::Tier::Team);
+        let res = crate::dashboard::billing::require_min_tier(
+            &st,
+            "acme",
+            crate::dashboard::billing::Tier::Team,
+        );
         assert_eq!(res, Err(axum::http::StatusCode::FORBIDDEN));
         st.storage.set_org_tier("acme", "team").unwrap();
-        assert!(crate::dashboard::billing::require_min_tier(&st, "acme", crate::dashboard::billing::Tier::Team).is_ok());
+        assert!(
+            crate::dashboard::billing::require_min_tier(
+                &st,
+                "acme",
+                crate::dashboard::billing::Tier::Team
+            )
+            .is_ok()
+        );
     }
 
     #[test]
@@ -1197,7 +1230,11 @@ mod tests {
         // recompute
         use ring::hmac;
         let key = hmac::Key::new(hmac::HMAC_SHA256, b"secret");
-        let expected = hmac::sign(&key, body).as_ref().iter().map(|b| format!("{b:02x}")).collect::<String>();
+        let expected = hmac::sign(&key, body)
+            .as_ref()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>();
         assert_eq!(sig, expected);
         assert_eq!(sig.len(), 64);
     }

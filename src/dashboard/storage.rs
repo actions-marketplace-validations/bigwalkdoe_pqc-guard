@@ -410,7 +410,11 @@ impl Storage {
         let rows = stmt.query_map(params![org], |row| {
             let json: String = row.get(5)?;
             let report: ScanReport = serde_json::from_str(&json).map_err(|_| {
-                rusqlite::Error::InvalidColumnType(5, "report_json".into(), rusqlite::types::Type::Text)
+                rusqlite::Error::InvalidColumnType(
+                    5,
+                    "report_json".into(),
+                    rusqlite::types::Type::Text,
+                )
             })?;
             Ok(ReportRow {
                 id: row.get(0)?,
