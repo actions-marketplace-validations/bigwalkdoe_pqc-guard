@@ -50,3 +50,16 @@ done
 - No PQ-only endpoint tested (none configured). Hybrid PQ observed (X25519MLKEM768) on Google/Cloudflare.
 - Key-exchange group is indeterminate for some TLS 1.3 endpoints depending on openssl output format; parser may need hardening.
 - This does not prove endpoint PQ capability or policy, only the observed negotiated session.
+
+## Forced protocol matrix (2026-12-16, same host)
+
+Using `--tls-version` (new CLI option) to force negotiation:
+
+| Endpoint | Forced | Protocol | Cipher | Key exchange group | State |
+|---|---|---|---|---|---|
+| google.com:443 | 1.2 | TLSv1.2 | ECDHE-ECDSA-CHACHA20-POLY1305 | (null) | indeterminate |
+| google.com:443 | 1.3 | TLSv1.3 | TLS_AES_256_GCM_SHA384 | X25519MLKEM768 | negotiated |
+| cloudflare.com:443 | 1.2 | TLSv1.2 | ECDHE-ECDSA-CHACHA20-POLY1305 | (null) | indeterminate |
+| cloudflare.com:443 | 1.3 | TLSv1.3 | TLS_AES_256_GCM_SHA384 | X25519MLKEM768 | negotiated |
+
+This confirms the tool distinguishes negotiated protocol/cipher and reports hybrid PQ group when exposed by OpenSSL output (X25519MLKEM768) vs indeterminate when not exposed.
