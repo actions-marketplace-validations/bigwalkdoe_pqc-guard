@@ -152,6 +152,8 @@ pub fn scan_directory_with_limits(
     let mut binary_files: Vec<PathBuf> = Vec::new();
     let mut discovered = 0usize;
     let mut discovered_bytes = 0u64;
+    let mut files_scanned = 0usize;
+    let mut files_skipped = 0usize;
 
     let walker = WalkBuilder::new(root)
         .standard_filters(true)
@@ -207,6 +209,14 @@ pub fn scan_directory_with_limits(
                     binary_files.push(path);
                 } else if len <= MAX_FILE_SIZE {
                     text_files.push(path);
+                } else {
+                    warnings.push(format!(
+                        "{}: skipped ({} bytes exceeds {} byte text scan limit; unsupported file type)",
+                        relative_path(root, &path),
+                        len,
+                        MAX_FILE_SIZE
+                    ));
+                    files_skipped += 1;
                 }
             }
             Err(error) => warnings.push(error.to_string()),
@@ -242,8 +252,7 @@ pub fn scan_directory_with_limits(
     };
 
     let mut findings = Vec::new();
-    let mut files_scanned = 0;
-    let mut files_skipped = 0;
+    // files_scanned/files_skipped initialized before discovery
     for outcome in outcomes {
         if outcome.skipped {
             files_skipped += 1;
@@ -464,10 +473,13 @@ impl FileOutcome {
 }
 
 fn ensure_within_root(root: &Path, path: &Path) -> Result<PathBuf, String> {
+    let canonical_root = root
+        .canonicalize()
+        .map_err(|e| format!("failed to canonicalize root {}: {e}", root.display()))?;
     let canonical = path
         .canonicalize()
         .map_err(|e| format!("failed to canonicalize {}: {e}", path.display()))?;
-    if canonical == root || canonical.starts_with(root) {
+    if canonical == canonical_root || canonical.starts_with(&canonical_root) {
         Ok(canonical)
     } else {
         Err(format!("path escapes scan root: {}", path.display()))
@@ -482,7 +494,15 @@ fn open_regular_within_root(
     path: &Path,
     max_bytes: u64,
 ) -> Result<(fs::File, PathBuf, u64), String> {
-    let canonical = ensure_within_root(root, path)?;
+    let canonical_root = root
+        .canonicalize()
+        .map_err(|e| format!("failed to canonicalize root {}: {e}", root.display()))?;
+    let canonical = path
+        .canonicalize()
+        .map_err(|e| format!("failed to canonicalize {}: {e}", path.display()))?;
+    if canonical != canonical_root && !canonical.starts_with(&canonical_root) {
+        return Err(format!("path escapes scan root: {}", path.display()));
+    }
     let lmeta = fs::symlink_metadata(&canonical)
         .map_err(|e| format!("failed to lstat {}: {e}", path.display()))?;
     if lmeta.file_type().is_symlink() {
@@ -513,7 +533,7 @@ fn open_regular_within_root(
     let reopened = canonical
         .canonicalize()
         .map_err(|e| format!("failed to re-canonicalize {}: {e}", path.display()))?;
-    if reopened != root && !reopened.starts_with(root) {
+    if reopened != canonical_root && !reopened.starts_with(&canonical_root) {
         return Err(format!(
             "path escapes scan root after open: {}",
             path.display()
