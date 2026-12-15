@@ -23,7 +23,7 @@ Set the release you are verifying. Use the tag and commit you independently expe
 values copied from the download page.
 
 ```bash
-VERSION=v0.6.0
+VERSION=v0.6.1
 TARGET=x86_64-unknown-linux-gnu
 COMMIT="$(git ls-remote https://github.com/bigwalkdoe/pqc-guard refs/tags/$VERSION | cut -f1)"
 REPO=bigwalkdoe/pqc-guard
@@ -87,6 +87,9 @@ WORKFLOW="$REPO/.github/workflows/release.yml"
   checksum does not pass.
 - `tests` in CI runs `scripts/check-version-consistency.sh` and the release-verification
   negative tests.
+
+A recorded run of these steps for `v0.6.1`, including artifact digests and the exact commands,
+is in [`docs/release-evidence-v0.6.1.md`](release-evidence-v0.6.1.md).
 
 ## Known gaps
 

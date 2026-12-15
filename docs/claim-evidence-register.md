@@ -7,7 +7,7 @@ and the pricing table must match this register.
 
 Status values: **Implemented**, **Limited**, **Experimental**, **Planned**, **Not certified**.
 
-Last reviewed: 2026-12-16, scanner `0.6.1` (main @1509c895; v0.6.1 release run 49651729559 in progress at review time).
+Last reviewed: 2026-12-16, scanner `0.6.1` (release commit 7a37897b; v0.6.1 release run 49655007794 success).
 
 ## Product and detection
 
@@ -70,8 +70,8 @@ Last reviewed: 2026-12-16, scanner `0.6.1` (main @1509c895; v0.6.1 release run 4
 |---|---|---|
 | Immutable Action pinning | Implemented | every third-party `uses:` in `.github/workflows/*.yml` and `action.yml` has a 40-char SHA |
 | Build provenance attestations | Implemented | `actions/attest-build-provenance` in `release.yml` |
-| Provenance verified against expected identity before publish | Implemented | release job runs `gh attestation verify` with `--repo`, `--signer-workflow`, `--source-digest`, `--source-ref`. v0.6.0 tar.gz attestation verified manually (exit 0); v0.6.0 lacked `.release.json`/SBOM attestation assets expected by current hardened flow. v0.6.1 release run 49651729559 was triggered for head 1509c895 (status in-progress at review). |
-| SBOM tied to the exact release archive | Implemented | `scripts/bind-sbom.py`, `scripts/create-release-manifest.py`, `scripts/verify-release.py`; negative tests in `scripts/test_release_verification.py` |
+| Provenance verified against expected identity before publish | Implemented | release job runs `gh attestation verify` with `--repo`, `--signer-workflow`, `--source-digest`, `--source-ref`. v0.6.1 release run 49655007794 (tag commit 7a37897b) succeeded; all six assets (archive, SBOM, manifest for x86_64 and aarch64) independently verified with `gh attestation verify` exit 0, and `scripts/verify-release.py` passed for both targets. Full transcript: `docs/release-evidence-v0.6.1.md`. |
+| SBOM tied to the exact release archive | Implemented | `scripts/bind-sbom.py`, `scripts/create-release-manifest.py`, `scripts/verify-release.py`; negative tests in `scripts/test_release_verification.py`; v0.6.1 SBOMs contain 344 packages each and bind the archive SHA-256 (`docs/release-evidence-v0.6.1.md`) |
 | Tampered artifact fails | Implemented | `test_modified_artifact_fails_even_if_archive_is_rewritten`, `test_modified_artifact_fails_when_adjacent_sbom_is_rewritten` |
 | Version metadata consistency | Implemented | `scripts/check-version-consistency.sh` in CI and release gates |
 | Consumer verification instructions | Implemented | `docs/release-verification.md` |
