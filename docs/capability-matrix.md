@@ -17,6 +17,7 @@ website and README.
 | SARIF 2.1.0 export | Implemented | `src/cbom/sarif.rs`, `tests/sarif.rs`, pinned schema + independent consumer in CI |
 | Partial-coverage reporting | Implemented | `ScanReport.partial`, warnings in CBOM/SARIF, `tests/walker.rs` |
 | Baseline diff / CI gate | Implemented | `src/baseline.rs`, `tests/baseline.rs` |
+| Fingerprint-scoped suppressions (`--suppress`) | Limited | `src/scanner/mod.rs`, `tests/redaction_canary.rs`; JSON file, auditable in report |
 | MCP server (stdio, explicit workspace roots) | Implemented | `src/mcp/`, workspace-root boundary tests in `src/mcp/tools.rs` |
 | Bounded scanning (files, bytes, runtime, binary cap) | Implemented | `ScanLimits`, `src/scanner/binary.rs`, `tests/walker.rs` |
 | X.509 certificate and dependency-lockfile scanning | Limited | `src/scanner/certs.rs`, `src/scanner/deps.rs`; heuristic, not full SBOM resolution |
@@ -25,8 +26,8 @@ website and README.
 | Dashboard authentication (fail-closed) | Implemented | `src/dashboard/api.rs`, `src/dashboard/config.rs`, `tests/dashboard.rs` |
 | Per-tenant token isolation | Implemented | `PQC_DASHBOARD_TENANTS`, route-by-route tests in `src/dashboard/api.rs` |
 | Multi-tenant dashboard UI | Experimental | `src/dashboard/ui.rs`; token-scoped, org overview, compliance export, role-based access (admin/viewer) |
-| OIDC SSO | Implemented (GA) | `src/dashboard/sso.rs`; state nonce issue/consume/expiry tests |
-| SAML SSO | Planned | removed from the router until XML signature validation is implemented |
+| OIDC SSO | Implemented | `src/dashboard/sso.rs`; state nonce issue/consume/expiry tests |
+| SAML SSO | Limited | `src/dashboard/sso.rs`; ACS verifies XML signatures (XmlSec) against stored IdP cert; no full SP metadata/signing or IdP conformance matrix |
 | Stripe checkout and tier lookup | Limited | `src/dashboard/billing.rs`; no Stripe webhook, tier changes are admin-driven |
 | Paystack initialize/verify/signed webhook | Implemented | `src/dashboard/paystack.rs`, signature/amount/tenant tests |
 | Drift alerts and audit log | Implemented | `src/dashboard/api.rs`; optional webhook URL and append-only audit file |

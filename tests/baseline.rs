@@ -29,6 +29,7 @@ fn report(findings: Vec<CryptoFinding>) -> ScanReport {
         files_scanned: 1,
         files_skipped: 0,
         partial: false,
+        suppressed: vec![],
         findings,
         warnings: vec![],
         counts: Counts::default(),

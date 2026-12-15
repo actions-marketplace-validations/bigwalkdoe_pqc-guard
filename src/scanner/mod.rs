@@ -41,6 +41,23 @@ pub enum ScanError {
     Io(String),
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Suppression {
+    pub fingerprint: String,
+    #[serde(default)]
+    pub rule_id: Option<String>,
+    #[serde(default)]
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SuppressionApplied {
+    pub fingerprint: String,
+    pub rule_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ScanReport {
     pub root: String,
@@ -53,6 +70,9 @@ pub struct ScanReport {
     /// contains every finding observed before the budget was reached.
     #[serde(default)]
     pub partial: bool,
+    /// Suppressions that matched findings in this scan (auditable; fingerprints only).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub suppressed: Vec<SuppressionApplied>,
 }
 
 /// Resource budgets applied while walking and scanning a directory.
@@ -117,6 +137,9 @@ pub fn scan_directory_with_limits(
     if !metadata.is_dir() {
         return Err(ScanError::NotADirectory(root.display().to_string()));
     }
+    let root = &root
+        .canonicalize()
+        .map_err(|error| ScanError::Io(error.to_string()))?;
 
     let started = Instant::now();
     let deadline = started + limits.max_runtime;
@@ -201,16 +224,22 @@ pub fn scan_directory_with_limits(
         .map(|n| n.get())
         .unwrap_or(1)
         .min(8);
-    let pool = rayon::ThreadPoolBuilder::new()
-        .num_threads(threads)
-        .build()
-        .map_err(|error| ScanError::Io(error.to_string()))?;
-    let outcomes: Vec<FileOutcome> = pool.install(|| {
-        files
-            .par_iter()
-            .map_init(Parser::new, |parser, path| scan_file(parser, root, path))
-            .collect()
-    });
+    let outcomes: Vec<FileOutcome> = if Instant::now() >= deadline {
+        warnings.push("scan stopped before source parse pass: runtime budget reached".to_string());
+        partial = true;
+        Vec::new()
+    } else {
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()
+            .map_err(|error| ScanError::Io(error.to_string()))?;
+        pool.install(|| {
+            files
+                .par_iter()
+                .map_init(Parser::new, |parser, path| scan_file(parser, root, path))
+                .collect()
+        })
+    };
 
     let mut findings = Vec::new();
     let mut files_scanned = 0;
@@ -228,6 +257,12 @@ pub fn scan_directory_with_limits(
     }
 
     for path in &cert_files {
+        if Instant::now() >= deadline {
+            warnings
+                .push("scan stopped before certificate pass: runtime budget reached".to_string());
+            partial = true;
+            break;
+        }
         let outcome = scan_cert_file(root, path);
         if outcome.skipped {
             files_skipped += 1;
@@ -240,10 +275,31 @@ pub fn scan_directory_with_limits(
         }
     }
     for path in &dep_files {
-        findings.extend(crate::scanner::deps::scan_dep_file(root, path));
-        files_scanned += 1;
+        if Instant::now() >= deadline {
+            warnings
+                .push("scan stopped before dependency pass: runtime budget reached".to_string());
+            partial = true;
+            break;
+        }
+        let rel = relative_path(root, path);
+        match ensure_within_root(root, path) {
+            Ok(safe_path) => {
+                findings.extend(crate::scanner::deps::scan_dep_file(root, &safe_path));
+                files_scanned += 1;
+            }
+            Err(reason) => {
+                warnings.push(format!("{rel}: skipped ({reason})"));
+                files_skipped += 1;
+            }
+        }
     }
     for path in &text_files {
+        if Instant::now() >= deadline {
+            warnings
+                .push("scan stopped before secret-text pass: runtime budget reached".to_string());
+            partial = true;
+            break;
+        }
         let outcome = scan_text_file(root, path);
         if outcome.skipped {
             files_skipped += 1;
@@ -256,13 +312,26 @@ pub fn scan_directory_with_limits(
         }
     }
     for path in &binary_files {
-        match crate::scanner::binary::scan_binary(root, path, limits.max_binary_bytes) {
+        if Instant::now() >= deadline {
+            warnings.push("scan stopped before binary pass: runtime budget reached".to_string());
+            partial = true;
+            break;
+        }
+        let rel = relative_path(root, path);
+        let safe_path = match ensure_within_root(root, path) {
+            Ok(p) => p,
+            Err(reason) => {
+                warnings.push(format!("{rel}: skipped ({reason})"));
+                files_skipped += 1;
+                continue;
+            }
+        };
+        match crate::scanner::binary::scan_binary(root, &safe_path, limits.max_binary_bytes) {
             Ok(binary_findings) => {
                 findings.extend(binary_findings);
                 files_scanned += 1;
             }
             Err(reason) => {
-                let rel = relative_path(root, path);
                 warnings.push(format!("{rel}: skipped ({reason})"));
                 files_skipped += 1;
             }
@@ -294,6 +363,7 @@ pub fn scan_directory_with_limits(
         warnings,
         counts,
         partial,
+        suppressed: Vec::new(),
     })
 }
 
@@ -305,6 +375,44 @@ pub fn filter_critical(report: &ScanReport) -> ScanReport {
         .retain(|finding| finding.risk == QuantumRisk::Critical);
     filtered.counts = counts_for(&filtered.findings);
     filtered
+}
+
+pub fn load_suppressions(path: &Path) -> Result<Vec<Suppression>, ScanError> {
+    let text = fs::read_to_string(path).map_err(|e| ScanError::Io(e.to_string()))?;
+    serde_json::from_str(&text)
+        .map_err(|e| ScanError::Io(format!("invalid suppression file {}: {e}", path.display())))
+}
+
+/// Apply occurrence-scoped suppressions by fingerprint (and optional rule_id).
+/// Suppressed findings are removed from results but recorded for audit.
+pub fn apply_suppressions(report: &mut ScanReport, suppressions: &[Suppression]) {
+    if suppressions.is_empty() {
+        return;
+    }
+    let mut applied = Vec::new();
+    report.findings.retain(|f| {
+        let matched = suppressions.iter().find(|s| {
+            s.fingerprint == f.fingerprint && s.rule_id.as_deref().is_none_or(|r| r == f.rule_id)
+        });
+        if let Some(s) = matched {
+            applied.push(SuppressionApplied {
+                fingerprint: f.fingerprint.clone(),
+                rule_id: f.rule_id.clone(),
+                reason: s.reason.clone(),
+            });
+            false
+        } else {
+            true
+        }
+    });
+    if !applied.is_empty() {
+        report.warnings.push(format!(
+            "suppressed {} finding(s) by fingerprint",
+            applied.len()
+        ));
+        report.suppressed.extend(applied);
+        report.counts = counts_for(&report.findings);
+    }
 }
 
 struct FileOutcome {
@@ -323,9 +431,24 @@ impl FileOutcome {
     }
 }
 
+fn ensure_within_root(root: &Path, path: &Path) -> Result<PathBuf, String> {
+    let canonical = path
+        .canonicalize()
+        .map_err(|e| format!("failed to canonicalize {}: {e}", path.display()))?;
+    if canonical == root || canonical.starts_with(root) {
+        Ok(canonical)
+    } else {
+        Err(format!("path escapes scan root: {}", path.display()))
+    }
+}
+
 fn scan_file(parser: &mut Parser, root: &Path, path: &Path) -> FileOutcome {
     let rel_path = relative_path(root, path);
-    let metadata = match fs::metadata(path) {
+    let path = match ensure_within_root(root, path) {
+        Ok(p) => p,
+        Err(e) => return FileOutcome::skipped(format!("{rel_path}: skipped ({e})")),
+    };
+    let metadata = match fs::metadata(&path) {
         Ok(metadata) => metadata,
         Err(error) => return FileOutcome::skipped(format!("{rel_path}: {error}")),
     };
@@ -335,7 +458,7 @@ fn scan_file(parser: &mut Parser, root: &Path, path: &Path) -> FileOutcome {
             metadata.len()
         ));
     }
-    let bytes = match fs::read(path) {
+    let bytes = match fs::read(&path) {
         Ok(bytes) => bytes,
         Err(error) => return FileOutcome::skipped(format!("{rel_path}: {error}")),
     };
@@ -345,7 +468,7 @@ fn scan_file(parser: &mut Parser, root: &Path, path: &Path) -> FileOutcome {
             return FileOutcome::skipped(format!("{rel_path}: skipped (invalid UTF-8: {error})"));
         }
     };
-    let Some(language) = Language::from_path(path) else {
+    let Some(language) = Language::from_path(&path) else {
         return FileOutcome::skipped(format!("{rel_path}: unsupported file type"));
     };
     match scan_with_parser(parser, language, &rel_path, &source) {
@@ -367,7 +490,11 @@ fn scan_file(parser: &mut Parser, root: &Path, path: &Path) -> FileOutcome {
 /// Scan a non-source text file for secrets within the per-file size cap.
 fn scan_text_file(root: &Path, path: &Path) -> FileOutcome {
     let rel_path = relative_path(root, path);
-    let metadata = match fs::metadata(path) {
+    let path = match ensure_within_root(root, path) {
+        Ok(p) => p,
+        Err(e) => return FileOutcome::skipped(format!("{rel_path}: skipped ({e})")),
+    };
+    let metadata = match fs::metadata(&path) {
         Ok(metadata) => metadata,
         Err(error) => return FileOutcome::skipped(format!("{rel_path}: {error}")),
     };
@@ -396,7 +523,11 @@ fn scan_text_file(root: &Path, path: &Path) -> FileOutcome {
 
 fn scan_cert_file(root: &Path, path: &Path) -> FileOutcome {
     let rel_path = relative_path(root, path);
-    let metadata = match fs::metadata(path) {
+    let path = match ensure_within_root(root, path) {
+        Ok(p) => p,
+        Err(e) => return FileOutcome::skipped(format!("{rel_path}: skipped ({e})")),
+    };
+    let metadata = match fs::metadata(&path) {
         Ok(m) => m,
         Err(e) => return FileOutcome::skipped(format!("{rel_path}: {e}")),
     };
@@ -406,7 +537,7 @@ fn scan_cert_file(root: &Path, path: &Path) -> FileOutcome {
             metadata.len()
         ));
     }
-    let bytes = match fs::read(path) {
+    let bytes = match fs::read(&path) {
         Ok(b) => b,
         Err(e) => return FileOutcome::skipped(format!("{rel_path}: {e}")),
     };

@@ -7,7 +7,7 @@ and the pricing table must match this register.
 
 Status values: **Implemented**, **Limited**, **Experimental**, **Planned**, **Not certified**.
 
-Last reviewed: 2026-12-13, scanner `0.6.0`.
+Last reviewed: 2026-12-15, scanner `0.6.0`.
 
 ## Product and detection
 
@@ -16,7 +16,8 @@ Last reviewed: 2026-12-13, scanner `0.6.0`.
 | Deterministic AST scanning | Implemented | `src/scanner/engine.rs` tree-sitter queries; `tests/go_rules.rs`, `tests/python_rules.rs`, `tests/rust_rules.rs`, `tests/java_rules.rs`, `tests/cpp_rules.rs` |
 | 5 source languages: Go, Python, Rust, Java, C++ | Implemented | same tests; corpus harness `tests/corpus.rs` |
 | Secret scanning with 9 rules | Implemented | `src/scanner/secrets.rs`; `tests/secret_leakage.rs` |
-| Findings redact the secret value | Implemented | `CryptoFinding::redacted_snippet`; canary tests assert no canary in JSON/SARIF/CBOM |
+| Findings redact the secret value | Implemented | `CryptoFinding::redacted_snippet`; canary tests assert no canary in JSON/SARIF/CBOM/MCP output (`tests/redaction_canary.rs`) |
+| Occurrence-scoped suppressions (fingerprint, auditable) | Limited | `--suppress <json>` loads fingerprint (+ optional rule_id/reason) suppressions; applied findings recorded in report `suppressed` and warning count (`src/scanner/mod.rs`, `tests/redaction_canary.rs`) |
 | Occurrence-level finding identity | Implemented | offset-aware fingerprints; same-line distinct-match tests in `tests/secret_leakage.rs` and `tests/baseline.rs` |
 | X.509, lockfile and binary scanning | Limited | heuristic helpers in `src/scanner/{certs,deps,binary}.rs`; not a full dependency resolver or disassembler |
 | TLS endpoint scanning | Limited | `src/scanner/tls_endpoint.rs` parses `openssl s_client`; reports version/cipher/group and an explicit indeterminate state; canned TLS 1.2/1.3 tests |
@@ -53,11 +54,11 @@ Last reviewed: 2026-12-13, scanner `0.6.0`.
 | Optional self-hosted dashboard | Experimental | `src/dashboard/`; `cargo test --features dashboard` |
 | Authentication required for exposed deployments | Implemented | global auth middleware; route-by-route 401 tests in `src/dashboard/api.rs` |
 | Non-loopback bind fails closed without a token | Implemented | `src/dashboard/config.rs`; startup validation in `src/bin/dashboard.rs` |
-| Per-tenant organization isolation | Implemented | `PQC_DASHBOARD_TENANTS`; tenant-scoped storage queries; `tests/dashboard.rs` |
+| Per-tenant organization isolation | Implemented | `PQC_DASHBOARD_TENANTS`; tenant-scoped storage queries; storage/API integration tests in `tests/dashboard.rs` and `tests/dashboard_tenant_isolation.rs` |
 | Drift tracking, timeline, webhook alerts | Implemented | `src/dashboard/api.rs`, `src/dashboard/storage.rs` |
-| OIDC SSO | Implemented (GA) | `src/dashboard/sso.rs`; state nonce issuance/consumption/expiry tests |
-| SAML SSO | Planned | removed from the router; XML signature validation is not implemented |
-| RBAC and audit logging | Limited | append-only ingest audit file exists; no role model |
+| OIDC SSO | Implemented | `src/dashboard/sso.rs`; state nonce issuance/consumption/expiry tests |
+| SAML SSO | Limited | `src/dashboard/sso.rs` exposes SAML config/metadata/login/ACS/verify routes; ACS verifies XML signatures (XmlSec) against stored IdP cert; no full SP metadata/signing or production IdP conformance matrix |
+| RBAC and audit logging | Limited | per-tenant admin/viewer roles (`tenant_roles`/`require_admin`); append-only ingest audit file exists; no full RBAC policy model or audit UI |
 | Stripe checkout / tier lookup | Limited | `src/dashboard/billing.rs`; no Stripe webhook |
 | Paystack payments | Implemented | `src/dashboard/paystack.rs`; HMAC-SHA512 signature, amount/currency/status and tenant checks |
 | Production-hardened / 24/7 hosted SLA | Not claimed | dashboard is self-hosted and experimental; no SLA |

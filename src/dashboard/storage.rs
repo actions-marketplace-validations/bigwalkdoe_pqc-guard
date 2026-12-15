@@ -405,7 +405,7 @@ impl Storage {
     pub fn org_aggregate(&self, org: &str) -> Result<Vec<ReportRow>, StorageError> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
-            "SELECT id, repo, \"commit\", branch, scanned_at, report_json FROM reports WHERE org = ?1 ORDER BY repo, scanned_at",
+            "SELECT id, repo, commit_sha, branch, scanned_at, report_json FROM reports WHERE org = ?1 ORDER BY repo, scanned_at",
         )?;
         let rows = stmt.query_map(params![org], |row| {
             let json: String = row.get(5)?;

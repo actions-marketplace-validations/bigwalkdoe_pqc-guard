@@ -130,6 +130,7 @@ pub async fn get_sso_config_handler(
     headers: HeaderMap,
 ) -> Result<Json<SsoConfig>, StatusCode> {
     let org = q.org.as_deref().unwrap_or("default");
+    crate::dashboard::api::require_admin(&state, &headers)?;
     crate::dashboard::api::authorize_org(&state, &headers, org)?;
     let cfg = state
         .storage
@@ -144,6 +145,7 @@ pub async fn configure_sso(
     headers: HeaderMap,
     Json(config): Json<SsoConfig>,
 ) -> Result<StatusCode, StatusCode> {
+    crate::dashboard::api::require_admin(&state, &headers)?;
     authorize_org(&state, &headers, &config.org)?;
     if config.provider != "oidc" {
         return Err(StatusCode::BAD_REQUEST);
@@ -176,6 +178,7 @@ pub async fn configure_saml(
     headers: HeaderMap,
     Json(body): Json<SamlConfigBody>,
 ) -> Result<StatusCode, StatusCode> {
+    crate::dashboard::api::require_admin(&state, &headers)?;
     crate::dashboard::api::authorize_org(&state, &headers, &body.org)?;
     if body.idp_entity_id.trim().is_empty()
         || body.idp_sso_url.trim().is_empty()
@@ -204,6 +207,7 @@ pub async fn get_saml_config_handler(
     headers: HeaderMap,
 ) -> Result<Json<crate::dashboard::SamlConfig>, StatusCode> {
     let org = q.org.as_deref().unwrap_or("default");
+    crate::dashboard::api::require_admin(&state, &headers)?;
     crate::dashboard::api::authorize_org(&state, &headers, org)?;
     state
         .storage
@@ -224,6 +228,7 @@ pub async fn saml_verify(
     Json(body): Json<SamlVerifyBody>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     let org = body.org.as_deref().unwrap_or("default");
+    crate::dashboard::api::require_admin(&state, &headers)?;
     authorize_org(&state, &headers, org)?;
     let cfg = state
         .storage
