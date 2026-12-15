@@ -110,6 +110,9 @@ fn check(lang: Language, dir: &str) -> Metrics {
 
     for entry in fs::read_dir(&base).unwrap().flatten() {
         let path = entry.path();
+        if path.is_dir() {
+            continue;
+        }
         let name = path.file_name().unwrap().to_string_lossy().to_string();
         let findings = scan(lang, &path);
         let expected = expected_rules(dir, &name);

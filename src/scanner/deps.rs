@@ -30,7 +30,16 @@ pub fn scan_dep_file(root: &Path, path: &Path) -> Vec<CryptoFinding> {
         .unwrap_or(path)
         .display()
         .to_string();
-    let Ok(content) = std::fs::read_to_string(path) else {
+    let Ok(canonical_root) = root.canonicalize() else {
+        return vec![];
+    };
+    let Ok(canonical_path) = path.canonicalize() else {
+        return vec![];
+    };
+    if canonical_path != canonical_root && !canonical_path.starts_with(&canonical_root) {
+        return vec![];
+    }
+    let Ok(content) = std::fs::read_to_string(&canonical_path) else {
         return vec![];
     };
     let mut findings = Vec::new();

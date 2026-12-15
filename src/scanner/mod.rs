@@ -41,6 +41,23 @@ pub enum ScanError {
     Io(String),
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Suppression {
+    pub fingerprint: String,
+    #[serde(default)]
+    pub rule_id: Option<String>,
+    #[serde(default)]
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SuppressionApplied {
+    pub fingerprint: String,
+    pub rule_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ScanReport {
     pub root: String,
@@ -53,6 +70,9 @@ pub struct ScanReport {
     /// contains every finding observed before the budget was reached.
     #[serde(default)]
     pub partial: bool,
+    /// Suppressions that matched findings in this scan (auditable; fingerprints only).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub suppressed: Vec<SuppressionApplied>,
 }
 
 /// Resource budgets applied while walking and scanning a directory.
@@ -117,6 +137,9 @@ pub fn scan_directory_with_limits(
     if !metadata.is_dir() {
         return Err(ScanError::NotADirectory(root.display().to_string()));
     }
+    let root = &root
+        .canonicalize()
+        .map_err(|error| ScanError::Io(error.to_string()))?;
 
     let started = Instant::now();
     let deadline = started + limits.max_runtime;
@@ -129,6 +152,8 @@ pub fn scan_directory_with_limits(
     let mut binary_files: Vec<PathBuf> = Vec::new();
     let mut discovered = 0usize;
     let mut discovered_bytes = 0u64;
+    let mut files_scanned = 0usize;
+    let mut files_skipped = 0usize;
 
     let walker = WalkBuilder::new(root)
         .standard_filters(true)
@@ -184,6 +209,14 @@ pub fn scan_directory_with_limits(
                     binary_files.push(path);
                 } else if len <= MAX_FILE_SIZE {
                     text_files.push(path);
+                } else {
+                    warnings.push(format!(
+                        "{}: skipped ({} bytes exceeds {} byte text scan limit; unsupported file type)",
+                        relative_path(root, &path),
+                        len,
+                        MAX_FILE_SIZE
+                    ));
+                    files_skipped += 1;
                 }
             }
             Err(error) => warnings.push(error.to_string()),
@@ -201,20 +234,25 @@ pub fn scan_directory_with_limits(
         .map(|n| n.get())
         .unwrap_or(1)
         .min(8);
-    let pool = rayon::ThreadPoolBuilder::new()
-        .num_threads(threads)
-        .build()
-        .map_err(|error| ScanError::Io(error.to_string()))?;
-    let outcomes: Vec<FileOutcome> = pool.install(|| {
-        files
-            .par_iter()
-            .map_init(Parser::new, |parser, path| scan_file(parser, root, path))
-            .collect()
-    });
+    let outcomes: Vec<FileOutcome> = if Instant::now() >= deadline {
+        warnings.push("scan stopped before source parse pass: runtime budget reached".to_string());
+        partial = true;
+        Vec::new()
+    } else {
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()
+            .map_err(|error| ScanError::Io(error.to_string()))?;
+        pool.install(|| {
+            files
+                .par_iter()
+                .map_init(Parser::new, |parser, path| scan_file(parser, root, path))
+                .collect()
+        })
+    };
 
     let mut findings = Vec::new();
-    let mut files_scanned = 0;
-    let mut files_skipped = 0;
+    // files_scanned/files_skipped initialized before discovery
     for outcome in outcomes {
         if outcome.skipped {
             files_skipped += 1;
@@ -228,6 +266,12 @@ pub fn scan_directory_with_limits(
     }
 
     for path in &cert_files {
+        if Instant::now() >= deadline {
+            warnings
+                .push("scan stopped before certificate pass: runtime budget reached".to_string());
+            partial = true;
+            break;
+        }
         let outcome = scan_cert_file(root, path);
         if outcome.skipped {
             files_skipped += 1;
@@ -240,10 +284,31 @@ pub fn scan_directory_with_limits(
         }
     }
     for path in &dep_files {
-        findings.extend(crate::scanner::deps::scan_dep_file(root, path));
-        files_scanned += 1;
+        if Instant::now() >= deadline {
+            warnings
+                .push("scan stopped before dependency pass: runtime budget reached".to_string());
+            partial = true;
+            break;
+        }
+        let rel = relative_path(root, path);
+        match ensure_within_root(root, path) {
+            Ok(safe_path) => {
+                findings.extend(crate::scanner::deps::scan_dep_file(root, &safe_path));
+                files_scanned += 1;
+            }
+            Err(reason) => {
+                warnings.push(format!("{rel}: skipped ({reason})"));
+                files_skipped += 1;
+            }
+        }
     }
     for path in &text_files {
+        if Instant::now() >= deadline {
+            warnings
+                .push("scan stopped before secret-text pass: runtime budget reached".to_string());
+            partial = true;
+            break;
+        }
         let outcome = scan_text_file(root, path);
         if outcome.skipped {
             files_skipped += 1;
@@ -256,13 +321,26 @@ pub fn scan_directory_with_limits(
         }
     }
     for path in &binary_files {
-        match crate::scanner::binary::scan_binary(root, path, limits.max_binary_bytes) {
+        if Instant::now() >= deadline {
+            warnings.push("scan stopped before binary pass: runtime budget reached".to_string());
+            partial = true;
+            break;
+        }
+        let rel = relative_path(root, path);
+        let safe_path = match ensure_within_root(root, path) {
+            Ok(p) => p,
+            Err(reason) => {
+                warnings.push(format!("{rel}: skipped ({reason})"));
+                files_skipped += 1;
+                continue;
+            }
+        };
+        match crate::scanner::binary::scan_binary(root, &safe_path, limits.max_binary_bytes) {
             Ok(binary_findings) => {
                 findings.extend(binary_findings);
                 files_scanned += 1;
             }
             Err(reason) => {
-                let rel = relative_path(root, path);
                 warnings.push(format!("{rel}: skipped ({reason})"));
                 files_skipped += 1;
             }
@@ -294,6 +372,7 @@ pub fn scan_directory_with_limits(
         warnings,
         counts,
         partial,
+        suppressed: Vec::new(),
     })
 }
 
@@ -305,6 +384,76 @@ pub fn filter_critical(report: &ScanReport) -> ScanReport {
         .retain(|finding| finding.risk == QuantumRisk::Critical);
     filtered.counts = counts_for(&filtered.findings);
     filtered
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct SuppressionFile {
+    #[serde(default)]
+    version: Option<u32>,
+    #[serde(default)]
+    suppressions: Vec<Suppression>,
+}
+
+/// Load suppressions from JSON.
+/// Accepted formats:
+/// - v1 object: `{"version":1,"suppressions":[{"fingerprint":"...","rule_id":"...","reason":"..."}]}`
+/// - legacy array: `[{"fingerprint":"..."}]`
+pub fn load_suppressions(path: &Path) -> Result<Vec<Suppression>, ScanError> {
+    let text = fs::read_to_string(path).map_err(|e| ScanError::Io(e.to_string()))?;
+    if let Ok(file) = serde_json::from_str::<SuppressionFile>(&text) {
+        if let Some(v) = file.version {
+            if v != 1 {
+                return Err(ScanError::Io(format!(
+                    "unsupported suppression file version {v} in {} (supported: 1)",
+                    path.display()
+                )));
+            }
+        }
+        if file.version.is_some()
+            || !file.suppressions.is_empty()
+            || text.contains("\"suppressions\"")
+        {
+            return Ok(file.suppressions);
+        }
+    }
+    serde_json::from_str::<Vec<Suppression>>(&text).map_err(|e| {
+        ScanError::Io(format!(
+            "invalid suppression file {}: {e} (expected v1 object with version/suppressions or legacy array)",
+            path.display()
+        ))
+    })
+}
+
+/// Apply occurrence-scoped suppressions by fingerprint (and optional rule_id).
+/// Suppressed findings are removed from results but recorded for audit.
+pub fn apply_suppressions(report: &mut ScanReport, suppressions: &[Suppression]) {
+    if suppressions.is_empty() {
+        return;
+    }
+    let mut applied = Vec::new();
+    report.findings.retain(|f| {
+        let matched = suppressions.iter().find(|s| {
+            s.fingerprint == f.fingerprint && s.rule_id.as_deref().is_none_or(|r| r == f.rule_id)
+        });
+        if let Some(s) = matched {
+            applied.push(SuppressionApplied {
+                fingerprint: f.fingerprint.clone(),
+                rule_id: f.rule_id.clone(),
+                reason: s.reason.clone(),
+            });
+            false
+        } else {
+            true
+        }
+    });
+    if !applied.is_empty() {
+        report.warnings.push(format!(
+            "suppressed {} finding(s) by fingerprint",
+            applied.len()
+        ));
+        report.suppressed.extend(applied);
+        report.counts = counts_for(&report.findings);
+    }
 }
 
 struct FileOutcome {
@@ -323,29 +472,199 @@ impl FileOutcome {
     }
 }
 
+fn ensure_within_root(root: &Path, path: &Path) -> Result<PathBuf, String> {
+    let canonical_root = root
+        .canonicalize()
+        .map_err(|e| format!("failed to canonicalize root {}: {e}", root.display()))?;
+    let canonical = path
+        .canonicalize()
+        .map_err(|e| format!("failed to canonicalize {}: {e}", path.display()))?;
+    if canonical == canonical_root || canonical.starts_with(&canonical_root) {
+        Ok(canonical)
+    } else {
+        Err(format!("path escapes scan root: {}", path.display()))
+    }
+}
+
+#[cfg(unix)]
+fn openat_dirfd(
+    dir: &std::fs::File,
+    name: &std::ffi::OsStr,
+    flags: i32,
+) -> std::io::Result<std::fs::File> {
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::io::{AsRawFd, FromRawFd};
+    let c = std::ffi::CString::new(name.as_bytes()).map_err(|_| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "path component contains NUL",
+        )
+    })?;
+    let fd = unsafe { libc::openat(dir.as_raw_fd(), c.as_ptr(), flags, 0) };
+    if fd < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(unsafe { std::fs::File::from_raw_fd(fd) })
+}
+
+/// Open a regular file rooted at `root` using fd/openat-style component walking on Unix.
+/// This mitigates TOCTOU/symlink-swap races by:
+/// - canonicalizing and containment-checking the logical path
+/// - opening the root directory as a dirfd
+/// - opening each path component with O_NOFOLLOW|O_CLOEXEC via openat (no symlink following)
+/// - verifying the opened fd is a regular file and (on Linux) resolves under the root
+/// - reading from the opened fd only
+pub(crate) fn open_regular_within_root(
+    root: &Path,
+    path: &Path,
+    max_bytes: u64,
+) -> Result<(fs::File, PathBuf, u64), String> {
+    let canonical_root = root
+        .canonicalize()
+        .map_err(|e| format!("failed to canonicalize root {}: {e}", root.display()))?;
+    let canonical = path
+        .canonicalize()
+        .map_err(|e| format!("failed to canonicalize {}: {e}", path.display()))?;
+    if canonical != canonical_root && !canonical.starts_with(&canonical_root) {
+        return Err(format!("path escapes scan root: {}", path.display()));
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::io::AsRawFd;
+        let rel = canonical
+            .strip_prefix(&canonical_root)
+            .map_err(|_| format!("path escapes scan root: {}", path.display()))?;
+        let root_dir = fs::File::open(&canonical_root)
+            .map_err(|e| format!("failed to open scan root {}: {e}", canonical_root.display()))?;
+        let mut cur = root_dir;
+        let components: Vec<_> = rel
+            .components()
+            .filter_map(|c| match c {
+                std::path::Component::Normal(s) => Some(s.to_os_string()),
+                std::path::Component::CurDir => None,
+                // Prefix/RootDir should not appear in a stripped relative path.
+                _ => Some(std::ffi::OsString::from(c.as_os_str())),
+            })
+            .collect();
+        if components.is_empty() {
+            return Err(format!(
+                "refusing to scan scan root as a file: {}",
+                path.display()
+            ));
+        }
+        for (i, comp) in components.iter().enumerate() {
+            let last = i + 1 == components.len();
+            let flags = libc::O_CLOEXEC
+                | libc::O_NOFOLLOW
+                | if last {
+                    libc::O_RDONLY
+                } else {
+                    libc::O_RDONLY | libc::O_DIRECTORY
+                };
+            cur = openat_dirfd(&cur, comp.as_os_str(), flags).map_err(|e| {
+                format!(
+                    "failed to open path component {:?} for {}: {e}",
+                    comp,
+                    path.display()
+                )
+            })?;
+            // Defense-in-depth: intermediate component must be a directory.
+            if !last {
+                let m = cur
+                    .metadata()
+                    .map_err(|e| format!("failed to stat {}: {e}", path.display()))?;
+                if !m.is_dir() {
+                    return Err(format!(
+                        "path component is not a directory: {}",
+                        path.display()
+                    ));
+                }
+            }
+        }
+        let file = cur;
+        let meta = file
+            .metadata()
+            .map_err(|e| format!("failed to stat {}: {e}", path.display()))?;
+        if !meta.is_file() {
+            return Err(format!("not a regular file: {}", path.display()));
+        }
+        // Linux: verify the opened fd resolves under the canonical root.
+        #[cfg(target_os = "linux")]
+        {
+            let fd_path = format!("/proc/self/fd/{}", file.as_raw_fd());
+            if let Ok(resolved) = fs::read_link(&fd_path) {
+                if resolved != canonical_root && !resolved.starts_with(&canonical_root) {
+                    return Err(format!(
+                        "opened file resolves outside scan root: {}",
+                        path.display()
+                    ));
+                }
+            }
+        }
+        if meta.len() > max_bytes {
+            return Err(format!(
+                "{} bytes exceeds {} byte limit",
+                meta.len(),
+                max_bytes
+            ));
+        }
+        // Keep the legacy lstat inode identity check best-effort for diagnostics (non-fatal mismatch is impossible here
+        // because O_NOFOLLOW opened the final component). We still reject symlink lstat.
+        let lmeta = fs::symlink_metadata(&canonical)
+            .map_err(|e| format!("failed to lstat {}: {e}", path.display()))?;
+        if lmeta.file_type().is_symlink() {
+            return Err(format!("refusing to scan symlink: {}", path.display()));
+        }
+        Ok((file, canonical, meta.len()))
+    }
+
+    #[cfg(not(unix))]
+    {
+        let lmeta = fs::symlink_metadata(&canonical)
+            .map_err(|e| format!("failed to lstat {}: {e}", path.display()))?;
+        if lmeta.file_type().is_symlink() {
+            return Err(format!("refusing to scan symlink: {}", path.display()));
+        }
+        if !lmeta.is_file() {
+            return Err(format!("not a regular file: {}", path.display()));
+        }
+        let file = fs::File::open(&canonical)
+            .map_err(|e| format!("failed to open {}: {e}", path.display()))?;
+        let meta = file
+            .metadata()
+            .map_err(|e| format!("failed to stat {}: {e}", path.display()))?;
+        if !meta.is_file() {
+            return Err(format!("not a regular file: {}", path.display()));
+        }
+        if meta.len() > max_bytes {
+            return Err(format!(
+                "{} bytes exceeds {} byte limit",
+                meta.len(),
+                max_bytes
+            ));
+        }
+        Ok((file, canonical, meta.len()))
+    }
+}
+
 fn scan_file(parser: &mut Parser, root: &Path, path: &Path) -> FileOutcome {
     let rel_path = relative_path(root, path);
-    let metadata = match fs::metadata(path) {
-        Ok(metadata) => metadata,
-        Err(error) => return FileOutcome::skipped(format!("{rel_path}: {error}")),
+    let (mut file, canonical, _len) = match open_regular_within_root(root, path, MAX_FILE_SIZE) {
+        Ok(v) => v,
+        Err(e) => return FileOutcome::skipped(format!("{rel_path}: skipped ({e})")),
     };
-    if metadata.len() > MAX_FILE_SIZE {
-        return FileOutcome::skipped(format!(
-            "{rel_path}: skipped ({} bytes exceeds 1 MiB limit)",
-            metadata.len()
-        ));
+    let mut bytes = Vec::new();
+    if let Err(error) = std::io::Read::read_to_end(&mut file, &mut bytes) {
+        return FileOutcome::skipped(format!("{rel_path}: {error}"));
     }
-    let bytes = match fs::read(path) {
-        Ok(bytes) => bytes,
-        Err(error) => return FileOutcome::skipped(format!("{rel_path}: {error}")),
-    };
     let source = match String::from_utf8(bytes) {
         Ok(source) => source,
         Err(error) => {
             return FileOutcome::skipped(format!("{rel_path}: skipped (invalid UTF-8: {error})"));
         }
     };
-    let Some(language) = Language::from_path(path) else {
+    let Some(language) = Language::from_path(&canonical) else {
         return FileOutcome::skipped(format!("{rel_path}: unsupported file type"));
     };
     match scan_with_parser(parser, language, &rel_path, &source) {
@@ -367,20 +686,14 @@ fn scan_file(parser: &mut Parser, root: &Path, path: &Path) -> FileOutcome {
 /// Scan a non-source text file for secrets within the per-file size cap.
 fn scan_text_file(root: &Path, path: &Path) -> FileOutcome {
     let rel_path = relative_path(root, path);
-    let metadata = match fs::metadata(path) {
-        Ok(metadata) => metadata,
-        Err(error) => return FileOutcome::skipped(format!("{rel_path}: {error}")),
+    let (mut file, _canonical, _len) = match open_regular_within_root(root, path, MAX_FILE_SIZE) {
+        Ok(v) => v,
+        Err(e) => return FileOutcome::skipped(format!("{rel_path}: skipped ({e})")),
     };
-    if metadata.len() > MAX_FILE_SIZE {
-        return FileOutcome::skipped(format!(
-            "{rel_path}: skipped ({} bytes exceeds 1 MiB limit)",
-            metadata.len()
-        ));
+    let mut bytes = Vec::new();
+    if let Err(error) = std::io::Read::read_to_end(&mut file, &mut bytes) {
+        return FileOutcome::skipped(format!("{rel_path}: {error}"));
     }
-    let bytes = match fs::read(path) {
-        Ok(bytes) => bytes,
-        Err(error) => return FileOutcome::skipped(format!("{rel_path}: {error}")),
-    };
     let source = match String::from_utf8(bytes) {
         Ok(source) => source,
         Err(error) => {
@@ -396,20 +709,14 @@ fn scan_text_file(root: &Path, path: &Path) -> FileOutcome {
 
 fn scan_cert_file(root: &Path, path: &Path) -> FileOutcome {
     let rel_path = relative_path(root, path);
-    let metadata = match fs::metadata(path) {
-        Ok(m) => m,
-        Err(e) => return FileOutcome::skipped(format!("{rel_path}: {e}")),
+    let (mut file, _canonical, _len) = match open_regular_within_root(root, path, MAX_FILE_SIZE) {
+        Ok(v) => v,
+        Err(e) => return FileOutcome::skipped(format!("{rel_path}: skipped ({e})")),
     };
-    if metadata.len() > MAX_FILE_SIZE {
-        return FileOutcome::skipped(format!(
-            "{rel_path}: skipped ({} bytes exceeds 1 MiB limit)",
-            metadata.len()
-        ));
+    let mut bytes = Vec::new();
+    if let Err(error) = std::io::Read::read_to_end(&mut file, &mut bytes) {
+        return FileOutcome::skipped(format!("{rel_path}: {error}"));
     }
-    let bytes = match fs::read(path) {
-        Ok(b) => b,
-        Err(e) => return FileOutcome::skipped(format!("{rel_path}: {e}")),
-    };
 
     let mut findings = Vec::new();
     let mut parsed_any = false;
@@ -562,4 +869,66 @@ fn counts_for(findings: &[CryptoFinding]) -> Counts {
             .or_insert(0) += 1;
     }
     counts
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+    use std::thread;
+
+    #[cfg(unix)]
+    #[test]
+    fn open_regular_within_root_rejects_symlink_swap_target() {
+        let root = std::env::temp_dir().join(format!("pqc-openat-{}", std::process::id()));
+        let outside = std::env::temp_dir().join(format!("pqc-openat-out-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&outside);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        let outside_file = outside.join("leak.txt");
+        std::fs::write(&outside_file, "aws=AKIAIOSFODNN7EXAMPLE\n").unwrap();
+        let target = root.join("target.txt");
+        // Start as symlink to outside: must be rejected.
+        std::os::unix::fs::symlink(&outside_file, &target).unwrap();
+        let err = open_regular_within_root(&root, &target, 1024 * 1024).unwrap_err();
+        assert!(
+            err.contains("symlink")
+                || err.contains("failed to open")
+                || err.contains("escapes scan root"),
+            "{err}"
+        );
+
+        // Race: swap while opening repeatedly; never return outside content.
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop2 = stop.clone();
+        let target2 = target.clone();
+        let outside2 = outside_file.clone();
+        let swapper = thread::spawn(move || {
+            while !stop2.load(Ordering::Relaxed) {
+                let _ = std::fs::remove_file(&target2);
+                let _ = std::os::unix::fs::symlink(&outside2, &target2);
+                let _ = std::fs::remove_file(&target2);
+                let _ = std::fs::write(&target2, "safe=hello\n");
+            }
+        });
+        for _ in 0..200 {
+            if let Ok((mut f, _, _)) = open_regular_within_root(&root, &target, 1024 * 1024) {
+                let mut s = String::new();
+                std::io::Read::read_to_string(&mut f, &mut s).unwrap();
+                assert!(
+                    !s.contains("AKIAIOSFODNN7EXAMPLE"),
+                    "leaked outside canary: {s}"
+                );
+            }
+            // Err is expected when swapped to symlink.
+        }
+        stop.store(true, Ordering::Relaxed);
+        swapper.join().unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&outside);
+    }
 }

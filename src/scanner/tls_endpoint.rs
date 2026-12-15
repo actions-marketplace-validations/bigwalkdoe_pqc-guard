@@ -29,15 +29,33 @@ pub struct TlsScan {
 }
 
 pub fn scan_endpoint(endpoint: &str) -> Result<TlsScan, String> {
+    scan_endpoint_with_options(endpoint, None)
+}
+
+pub fn scan_endpoint_with_options(
+    endpoint: &str,
+    tls_version: Option<&str>,
+) -> Result<TlsScan, String> {
+    let mut args: Vec<String> = vec![
+        "s_client".into(),
+        "-connect".into(),
+        endpoint.into(),
+        "-showcerts".into(),
+        "-servername".into(),
+        endpoint.split(':').next().unwrap_or(endpoint).into(),
+    ];
+    match tls_version {
+        Some("1.2") => args.push("-tls1_2".into()),
+        Some("1.3") => args.push("-tls1_3".into()),
+        Some(other) => {
+            return Err(format!(
+                "unsupported --tls-version {other} (supported: 1.2, 1.3)"
+            ));
+        }
+        None => {}
+    }
     let child = Command::new("openssl")
-        .args([
-            "s_client",
-            "-connect",
-            endpoint,
-            "-showcerts",
-            "-servername",
-            endpoint.split(':').next().unwrap_or(endpoint),
-        ])
+        .args(&args)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
@@ -214,13 +232,25 @@ fn group_is_post_quantum(group: &str) -> bool {
 }
 
 /// Extract the negotiated group from an `openssl s_client` transcript, if present.
+/// OpenSSL output varies by version/protocol ("Server Temp Key", "Peer Temp Key",
+/// "Negotiated TLS1.3 group", "Negotiated Groups" etc.).
 fn parse_server_temp_key(text: &str) -> Option<String> {
+    let prefixes = [
+        "Server Temp Key:",
+        "Peer Temp Key:",
+        "Negotiated TLS1.3 group:",
+        "Negotiated group:",
+        "Negotiated Groups:",
+        "Shared groups:",
+    ];
     text.lines().find_map(|line| {
-        line.trim()
-            .strip_prefix("Server Temp Key:")
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
+        let line = line.trim();
+        prefixes.iter().find_map(|prefix| {
+            line.strip_prefix(prefix)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+        })
     })
 }
 
@@ -285,6 +315,15 @@ mod tests {
     #[test]
     fn detects_negotiated_group_when_reported() {
         let text = "Server Temp Key: X25519, 253 bits\n";
+        assert_eq!(
+            parse_server_temp_key(text),
+            Some("X25519, 253 bits".to_string())
+        );
+    }
+
+    #[test]
+    fn detects_peer_temp_key_format() {
+        let text = "Peer Temp Key: X25519, 253 bits\n";
         assert_eq!(
             parse_server_temp_key(text),
             Some("X25519, 253 bits".to_string())

@@ -7,7 +7,7 @@ and the pricing table must match this register.
 
 Status values: **Implemented**, **Limited**, **Experimental**, **Planned**, **Not certified**.
 
-Last reviewed: 2026-12-13, scanner `0.6.0`.
+Last reviewed: 2026-12-16, scanner `0.6.1` (main @1509c895; v0.6.1 release run 49651729559 in progress at review time).
 
 ## Product and detection
 
@@ -16,11 +16,12 @@ Last reviewed: 2026-12-13, scanner `0.6.0`.
 | Deterministic AST scanning | Implemented | `src/scanner/engine.rs` tree-sitter queries; `tests/go_rules.rs`, `tests/python_rules.rs`, `tests/rust_rules.rs`, `tests/java_rules.rs`, `tests/cpp_rules.rs` |
 | 5 source languages: Go, Python, Rust, Java, C++ | Implemented | same tests; corpus harness `tests/corpus.rs` |
 | Secret scanning with 9 rules | Implemented | `src/scanner/secrets.rs`; `tests/secret_leakage.rs` |
-| Findings redact the secret value | Implemented | `CryptoFinding::redacted_snippet`; canary tests assert no canary in JSON/SARIF/CBOM |
+| Findings redact the secret value | Implemented | `CryptoFinding::redacted_snippet`; canary tests assert no canary in JSON/SARIF/CBOM/MCP output (`tests/redaction_canary.rs`) |
+| Occurrence-scoped suppressions (fingerprint, auditable) | Limited | `--suppress <json>` loads fingerprint (+ optional rule_id/reason) suppressions; accepts v1 object (`version:1,suppressions:[...]`) or legacy array; applied findings recorded in report `suppressed` and warning count (`src/scanner/mod.rs`, `tests/redaction_canary.rs`); default filename convention documented (`.pqc-guard-suppress.json`), no auto-discovery |
 | Occurrence-level finding identity | Implemented | offset-aware fingerprints; same-line distinct-match tests in `tests/secret_leakage.rs` and `tests/baseline.rs` |
 | X.509, lockfile and binary scanning | Limited | heuristic helpers in `src/scanner/{certs,deps,binary}.rs`; not a full dependency resolver or disassembler |
-| TLS endpoint scanning | Limited | `src/scanner/tls_endpoint.rs` parses `openssl s_client`; reports version/cipher/group and an explicit indeterminate state; canned TLS 1.2/1.3 tests |
-| Precision/recall measured on a labelled corpus | Implemented | `tests/corpus.rs` prints TP/FP/TN/FN per rule and aggregate; corpus `v1`, scanner version printed; CI runs it |
+| TLS endpoint scanning | Limited | `src/scanner/tls_endpoint.rs` parses `openssl s_client`; reports version/cipher/group and an explicit indeterminate state; canned TLS 1.2/1.3 tests; live observed matrix (`docs/tls-live-matrix.md`, 2026-12-16) including forced TLS1.2/1.3 and hybrid X25519MLKEM768; not a protocol implementation audit |
+| Precision/recall measured on a labelled corpus | Limited | `tests/corpus.rs` prints TP/FP/TN/FN per rule and aggregate (corpus v1); `docs/corpus-metrics-v1.json` records 39 TP/0 FP/10 TN/0 FN on fixture corpus (scanner 0.6.0). CI runs it; fixture-corpus only, not a real-world precision/recall claim. |
 | Multi-million-line / millisecond performance | Not claimed | removed from public copy; see `docs/benchmark.md` for the reproducible benchmark that replaced it |
 
 ## Exports and CI
@@ -41,7 +42,8 @@ Last reviewed: 2026-12-13, scanner `0.6.0`.
 |---|---|---|
 | MCP server over stdio with scan + recipe tools | Implemented | `src/mcp/`; tool handlers exercised by `cargo test` |
 | Workspace-root allow-list | Implemented | `PQC_GUARD_WORKSPACE_ROOTS` is mandatory; traversal and symlink tests in `src/mcp/tools.rs` |
-| Bounded scan/output budgets | Implemented | `ScanLimits`, `PQC_GUARD_MCP_MAX_OUTPUT_BYTES`; `tests/walker.rs` |
+| fd/openat-rooted file opens (TOCTOU mitigation) | Limited | Unix file reads use dirfd + component `openat(O_NOFOLLOW|O_CLOEXEC)`, fd metadata/inode checks and Linux `/proc/self/fd` containment (`src/scanner/mod.rs`, `src/scanner/binary.rs`); concurrent symlink-swap race fixtures pass (`tests/walker.rs`, `src/scanner/mod.rs` unit test). Directory enumeration still uses `ignore::WalkBuilder` (path-based). |
+| Bounded scan/output budgets | Limited | `ScanLimits`, `PQC_GUARD_MCP_MAX_OUTPUT_BYTES`; budgets enforced in walk/read paths; sparse/size-change/aggregate-budget/concurrency tests pass (`tests/walker.rs`). Crude RSS sanity check recorded (200-file scan, ~71MB max RSS, /usr/bin/time -v); no formal peak-heap/allocator benchmark. |
 | Migration recipes are NIST-informed guidance | Implemented | `playbooks/fips_203_mlkem.md`, `playbooks/fips_204_mldsa.md` |
 | "Verified NIST-compliant" or certified recipes | Not claimed | recipes are guidance, not a conformance certificate |
 | Auto-remediation / automated PR bot | Planned | not implemented |
@@ -53,11 +55,11 @@ Last reviewed: 2026-12-13, scanner `0.6.0`.
 | Optional self-hosted dashboard | Experimental | `src/dashboard/`; `cargo test --features dashboard` |
 | Authentication required for exposed deployments | Implemented | global auth middleware; route-by-route 401 tests in `src/dashboard/api.rs` |
 | Non-loopback bind fails closed without a token | Implemented | `src/dashboard/config.rs`; startup validation in `src/bin/dashboard.rs` |
-| Per-tenant organization isolation | Implemented | `PQC_DASHBOARD_TENANTS`; tenant-scoped storage queries; `tests/dashboard.rs` |
+| Per-tenant organization isolation | Implemented | `PQC_DASHBOARD_TENANTS`; tenant-scoped storage queries; storage/API integration tests in `tests/dashboard.rs` and `tests/dashboard_tenant_isolation.rs` |
 | Drift tracking, timeline, webhook alerts | Implemented | `src/dashboard/api.rs`, `src/dashboard/storage.rs` |
-| OIDC SSO | Implemented (GA) | `src/dashboard/sso.rs`; state nonce issuance/consumption/expiry tests |
-| SAML SSO | Planned | removed from the router; XML signature validation is not implemented |
-| RBAC and audit logging | Limited | append-only ingest audit file exists; no role model |
+| OIDC SSO | Implemented | `src/dashboard/sso.rs`; state nonce issuance/consumption/expiry tests |
+| SAML SSO | Limited | `src/dashboard/sso.rs` exposes SAML config/metadata/login/ACS/verify routes; ACS verifies XML signatures (XmlSec) against stored IdP cert; no full SP metadata/signing or production IdP conformance matrix |
+| RBAC and audit logging | Limited | per-tenant admin/viewer roles (`tenant_roles`/`require_admin`); append-only ingest audit file exists; no full RBAC policy model or audit UI |
 | Stripe checkout / tier lookup | Limited | `src/dashboard/billing.rs`; no Stripe webhook |
 | Paystack payments | Implemented | `src/dashboard/paystack.rs`; HMAC-SHA512 signature, amount/currency/status and tenant checks |
 | Production-hardened / 24/7 hosted SLA | Not claimed | dashboard is self-hosted and experimental; no SLA |
@@ -68,11 +70,13 @@ Last reviewed: 2026-12-13, scanner `0.6.0`.
 |---|---|---|
 | Immutable Action pinning | Implemented | every third-party `uses:` in `.github/workflows/*.yml` and `action.yml` has a 40-char SHA |
 | Build provenance attestations | Implemented | `actions/attest-build-provenance` in `release.yml` |
-| Provenance verified against expected identity before publish | Implemented | release job runs `gh attestation verify` with `--repo`, `--signer-workflow`, `--source-digest`, `--source-ref` |
+| Provenance verified against expected identity before publish | Implemented | release job runs `gh attestation verify` with `--repo`, `--signer-workflow`, `--source-digest`, `--source-ref`. v0.6.0 tar.gz attestation verified manually (exit 0); v0.6.0 lacked `.release.json`/SBOM attestation assets expected by current hardened flow. v0.6.1 release run 49651729559 was triggered for head 1509c895 (status in-progress at review). |
 | SBOM tied to the exact release archive | Implemented | `scripts/bind-sbom.py`, `scripts/create-release-manifest.py`, `scripts/verify-release.py`; negative tests in `scripts/test_release_verification.py` |
 | Tampered artifact fails | Implemented | `test_modified_artifact_fails_even_if_archive_is_rewritten`, `test_modified_artifact_fails_when_adjacent_sbom_is_rewritten` |
 | Version metadata consistency | Implemented | `scripts/check-version-consistency.sh` in CI and release gates |
 | Consumer verification instructions | Implemented | `docs/release-verification.md` |
+| CI schema/provenance checks green on main (commit e3f4aa5a) | Implemented | GitHub Actions CI run 49599678498 success (schema hash, release-verification tests, validator install, schema validation, invalid-fixture rejection, independent consumer); gitleaks failure on that commit was an intentional canary false positive, fixed by `.gitleaks.toml` allowlist |
+| Labelled detection corpus metrics (per-rule TP/FP/TN/FN) | Limited | `tests/corpus.rs` (versioned corpus v1, per-rule accounting), `docs/corpus-metrics-v1.json` (reproducible report: 39 TP / 0 FP / 10 TN / 0 FN on fixture corpus; not real-world precision/recall) |
 
 ## Certification, compliance and commercial terms
 

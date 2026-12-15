@@ -33,7 +33,7 @@ Items without current evidence stay unchecked.
 - [x] Paystack webhook signature, amount, currency and tenant checks — `src/dashboard/paystack.rs`
 - [x] Air-gapped vendor packaging — `Dockerfile.airgap`, `scripts/airgap-bundle.sh`
 - [ ] Independent penetration test / external security audit — not performed
-- [ ] SAML XML signature validation — not implemented (SAML is planned)
+- [x] SAML ACS XML signature validation (XmlSec) — implemented; full SP signing/IdP conformance matrix still pending
 
 ### Packaging & Distribution
 - [x] Tag-triggered release workflow (Linux x86_64 + aarch64)
@@ -61,9 +61,9 @@ Items without current evidence stay unchecked.
 - **Community (Free):** local CLI, single-repo MCP, CBOM/SARIF export, single-repo CI gate.
 - **Team (planned):** CI PR gate and baseline diffing exist; the PR remediation bot, private
   rule registry and multi-repo dashboard tier are planned or experimental.
-- **Enterprise (planned):** org-wide audit export, runtime/container scanning, SSO/SAML/RBAC,
-  MSA/DPA/SLA and air-gapped support terms are planned. Vendored air-gapped packaging exists;
-  the rest is not contractually offered.
+- **Enterprise (planned):** org-wide audit export, broader runtime/container scanning, and
+  contract/SLA/DPA terms are planned. Limited OIDC/SAML SSO, per-tenant admin/viewer roles, and
+  vendored air-gapped packaging exist; the rest is not contractually offered.
 
 ### Launch Channels
 1. **GitHub** — README, topics, description; default branch `main`.

@@ -1,0 +1,15 @@
+# pqc-guard gitleaks config.
+# Redaction/canary tests intentionally contain fake secrets to verify that
+# scanner outputs never leak raw secret material.
+title = "pqc-guard gitleaks config"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Intentional redaction canary fixtures"
+paths = [
+  '''tests/redaction_canary\.rs''',
+  '''tests/walker\.rs''',
+  '''src/scanner/mod\.rs''',
+]

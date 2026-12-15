@@ -186,6 +186,22 @@ pub(crate) fn require_admin(
     }
 }
 
+/// Require the global (operator) admin. Tenant-scoped admin tokens are not sufficient because
+/// global routes expose cross-tenant information or control.
+pub(crate) fn require_global_admin(
+    state: &AppState,
+    headers: &axum::http::HeaderMap,
+) -> Result<(), StatusCode> {
+    if state.tenants.is_empty() {
+        return require_admin(state, headers);
+    }
+    let provided = credential_from_headers(headers).ok_or(StatusCode::UNAUTHORIZED)?;
+    if state.token.as_deref() == Some(provided.as_str()) {
+        return Ok(());
+    }
+    Err(StatusCode::FORBIDDEN)
+}
+
 pub(crate) fn authorize_org(
     state: &AppState,
     headers: &axum::http::HeaderMap,
@@ -452,6 +468,7 @@ async fn stats(
     headers: axum::http::HeaderMap,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     check_auth(&state, &headers)?;
+    require_global_admin(&state, &headers)?;
     let (orgs, repos, reports) = state
         .storage
         .stats()
@@ -481,7 +498,7 @@ async fn list_orgs(
     headers: axum::http::HeaderMap,
 ) -> Result<Json<Vec<crate::dashboard::OrgInfo>>, StatusCode> {
     check_auth(&state, &headers)?;
-    require_admin(&state, &headers)?;
+    require_global_admin(&state, &headers)?;
     state
         .storage
         .list_orgs()
@@ -494,7 +511,7 @@ async fn dashboard_config(
     headers: axum::http::HeaderMap,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     check_auth(&state, &headers)?;
-    require_admin(&state, &headers)?;
+    require_global_admin(&state, &headers)?;
     Ok(Json(serde_json::json!({
         "auth_required": state.auth_required,
         "secure_cookies": state.secure_cookies,
@@ -510,7 +527,7 @@ async fn test_webhook(
     headers: axum::http::HeaderMap,
 ) -> Result<StatusCode, StatusCode> {
     check_auth(&state, &headers)?;
-    require_admin(&state, &headers)?;
+    require_global_admin(&state, &headers)?;
     let url = state.webhook_url.clone().ok_or(StatusCode::BAD_REQUEST)?;
     let payload = serde_json::json!({"event": "test", "message": "pqc-guard webhook test"});
     let res = reqwest::blocking::Client::new()
@@ -535,7 +552,7 @@ async fn onboard(
     Json(body): Json<OnboardBody>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     check_auth(&state, &headers)?;
-    require_admin(&state, &headers)?;
+    require_global_admin(&state, &headers)?;
     if body.org.trim().is_empty() {
         return Err(StatusCode::BAD_REQUEST);
     }

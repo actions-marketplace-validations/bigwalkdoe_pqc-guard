@@ -5,7 +5,7 @@
 **Deterministic scanner for quantum-vulnerable cryptography and secrets in Go, Python, Rust, Java, and C++.**
 
 [![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
-[![Version](https://img.shields.io/badge/version-0.6.0-0ea5e9?style=flat-square)](Cargo.toml)
+[![Version](https://img.shields.io/badge/version-0.6.1-0ea5e9?style=flat-square)](Cargo.toml)
 
 [Quickstart](#quickstart) • [MCP Setup](#mcp-server-setup) • [Usage](#usage) • [Development](#development)
 
@@ -54,7 +54,7 @@ cd pqc-guard
 cargo build --release
 ```
 
-The binary has no runtime services and no network calls. Scanning is local and repeatable.
+The scanner has no runtime services. Local scan modes make no network calls; `scan-tls` connects to the target endpoint you specify.
 
 ---
 
@@ -110,7 +110,11 @@ pqc-guard scan . --format sarif --output pqc-guard.sarif
 pqc-guard ci . --baseline .github/pqc-baseline.json
 
 # Probe a live TLS endpoint
-pqc-guard scan-tls example.com:443
+pqc-guard scan-tls example.com:443 --format json
+
+# Suppress a reviewed occurrence (fingerprint-scoped, auditable)
+# File format (v1): {"version":1,"suppressions":[{"fingerprint":"<sha256>","rule_id":"...","reason":"..."}]}
+pqc-guard scan . --suppress .pqc-guard-suppress.json
 
 # Secret scanning (automatic during scan)
 pqc-guard scan . --format table  # includes secret findings
@@ -129,7 +133,7 @@ pqc-guard ci . --baseline pqc-baseline.json
 ### GitHub Action
 
 ```yaml
-- uses: bigwalkdoe/pqc-guard@30a38a38f5ba2b48c1f63827666512e4859f7168 # v0.6.0
+- uses: bigwalkdoe/pqc-guard@30a38a38f5ba2b48c1f63827666512e4859f7168 # v0.6.1
   with:
     path: .
     baseline: .github/pqc-baseline.json
@@ -176,3 +180,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md).
 ## License
 
 MIT OR Apache-2.0 (see [LICENSE-MIT](LICENSE-MIT))
+
+## License
+
+Free to use locally. For supported/licensed use, get a license at [Arcvanti Devtools](https://devtools-licensing.fly.dev/catalog/) — or get the [Bundle](https://devtools-licensing.fly.dev/catalog/) for all tools.

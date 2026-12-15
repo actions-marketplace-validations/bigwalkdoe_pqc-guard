@@ -1,0 +1,40 @@
+{
+  "corpus_version": "1",
+  "scanner_version": "0.6.0",
+  "generated_by": "cargo test --test corpus -- --nocapture",
+  "evaluation_unit": "labelled finding occurrence (positive fixtures); negative fixture file (TN)",
+  "aggregate": {
+    "tp": 39,
+    "fp": 0,
+    "tn": 10,
+    "fn": 0,
+    "precision": 1.0,
+    "recall": 1.0
+  },
+  "by_language": {
+    "go": {"tp": 11, "fp": 0, "tn": 2, "fn": 0, "precision": 1.0, "recall": 1.0},
+    "python": {"tp": 10, "fp": 0, "tn": 2, "fn": 0, "precision": 1.0, "recall": 1.0},
+    "rust": {"tp": 12, "fp": 0, "tn": 2, "fn": 0, "precision": 1.0, "recall": 1.0},
+    "java": {"tp": 4, "fp": 0, "tn": 2, "fn": 0, "precision": 1.0, "recall": 1.0},
+    "cpp": {"tp": 2, "fp": 0, "tn": 2, "fn": 0, "precision": 1.0, "recall": 1.0}
+  },
+  "by_rule": {
+    "pqc-dh-keygen": {"tp": 1, "fp": 0, "fn": 0},
+    "pqc-dsa-keygen": {"tp": 2, "fp": 0, "fn": 0},
+    "pqc-ecdh-exchange": {"tp": 4, "fp": 0, "fn": 0},
+    "pqc-ecdh-keygen": {"tp": 3, "fp": 0, "fn": 0},
+    "pqc-ecdsa-keygen": {"tp": 6, "fp": 0, "fn": 0},
+    "pqc-ecdsa-sign": {"tp": 1, "fp": 0, "fn": 0},
+    "pqc-eddsa-keygen": {"tp": 3, "fp": 0, "fn": 0},
+    "pqc-rsa-encrypt": {"tp": 3, "fp": 0, "fn": 0},
+    "pqc-rsa-keygen": {"tp": 6, "fp": 0, "fn": 0},
+    "pqc-rsa-sign": {"tp": 2, "fp": 0, "fn": 0},
+    "pqc-sha1": {"tp": 5, "fp": 0, "fn": 0},
+    "pqc-tls-classical": {"tp": 3, "fp": 0, "fn": 0}
+  },
+  "notes": [
+    "Metrics are limited to the labelled fixture corpus; not a claim of real-world precision/recall.",
+    "Java/C++ fixtures cover a subset of rules applicable in those languages.",
+    "Negative fixtures (clean/decoys) exist per language; TN counted per negative fixture file."
+  ]
+}

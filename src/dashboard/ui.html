@@ -21,9 +21,8 @@
 <div id="overview" class="card"></div>
 <div style="margin:1rem 0;">
   <label>Org: <input id="org" value="default" style="width:160px;" /></label>
-  <label style="margin-left:1rem;">Email: <input id="email" placeholder="you@example.com" style="width:200px;" /></label>
   <label style="margin-left:1rem;">Tier: <span id="tier">community</span></label>
-  <button onclick="upgrade('team')" style="margin-left:1rem;">Upgrade to Team ($49/dev/mo)</button>
+  <a href="https://devtools-licensing.fly.dev/catalog/" style="margin-left:1rem;display:inline-block;background:#635bff;color:#fff;text-decoration:none;padding:.45rem .9rem;border-radius:8px;font-weight:600;">Buy license</a>
   <button onclick="contactSales()" style="margin-left:1rem;">Enterprise (contact sales)</button>
 </div>
 
@@ -60,16 +59,6 @@
 function contactSales() {
   const org = (document.getElementById('org') && document.getElementById('org').value) || 'default';
   window.location.href = 'mailto:arcvanti@gmail.com?subject=Enterprise%20inquiry%20-%20' + encodeURIComponent(org);
-}
-async function upgrade(tier) {
-  const org = (document.getElementById('org').value || '').trim();
-  const email = (document.getElementById('email').value || '').trim();
-  if (!org) { alert('Organization name is required'); return; }
-  if (!email) { alert('Email is required'); return; }
-  const r = await fetch('/api/paystack/initialize', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ org, tier, email, callback_url: window.location.href }) });
-  if (!r.ok) { alert('Upgrade failed'); return; }
-  const d = await r.json();
-  window.location.href = d.authorization_url;
 }
 async function loadOverview() {
   const org = (document.getElementById('org') && document.getElementById('org').value) || 'default';

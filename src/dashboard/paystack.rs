@@ -1,4 +1,4 @@
-use crate::dashboard::api::{AppState, authenticated_org, authorize_org};
+use crate::dashboard::api::{AppState, authenticated_org};
 use axum::{
     Json, Router,
     extract::State,
@@ -66,65 +66,22 @@ fn metadata_matches_payment(data: &serde_json::Value) -> Option<(String, String)
 }
 
 /// Initialize a Paystack transaction.
+/// Initialize a Paystack transaction.
+/// Purchases are handled by the Devtools Licensing catalog.
 pub async fn initialize_transaction(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Json(req): Json<PaystackCheckoutRequest>,
-) -> Result<Json<PaystackCheckoutResponse>, StatusCode> {
-    authorize_org(&state, &headers, &req.org)?;
-    let paystack_key =
-        std::env::var("PAYSTACK_SECRET_KEY").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-
-    if req.org.trim().is_empty() || req.email.trim().is_empty() || req.tier != "team" {
-        return Err(StatusCode::BAD_REQUEST);
-    }
-
-    let client = reqwest::Client::new();
-    let body = serde_json::json!({
-        "email": req.email,
-        "amount": team_amount(),
-        "currency": configured_currency(),
-        "callback_url": req.callback_url,
-        "metadata": {
-            "org": req.org,
-            "tier": req.tier,
-        }
-    });
-
-    let resp = client
-        .post("https://api.paystack.co/transaction/initialize")
-        .header("Authorization", format!("Bearer {}", paystack_key))
-        .json(&body)
-        .send()
-        .await
-        .map_err(|_| StatusCode::BAD_GATEWAY)?;
-
-    if !resp.status().is_success() {
-        return Err(StatusCode::BAD_GATEWAY);
-    }
-
-    let data: serde_json::Value = resp.json().await.map_err(|_| StatusCode::BAD_GATEWAY)?;
-    let auth_url = data["data"]["authorization_url"]
-        .as_str()
-        .ok_or(StatusCode::BAD_GATEWAY)?
-        .to_string();
-    let access_code = data["data"]["access_code"]
-        .as_str()
-        .ok_or(StatusCode::BAD_GATEWAY)?
-        .to_string();
-    let reference = data["data"]["reference"]
-        .as_str()
-        .ok_or(StatusCode::BAD_GATEWAY)?
-        .to_string();
-
-    Ok(Json(PaystackCheckoutResponse {
-        authorization_url: auth_url,
-        access_code,
-        reference,
-    }))
+    State(_state): State<AppState>,
+    _headers: HeaderMap,
+    Json(_req): Json<PaystackCheckoutRequest>,
+) -> (StatusCode, Json<serde_json::Value>) {
+    (
+        StatusCode::GONE,
+        Json(serde_json::json!({
+            "error": "in-app purchases disabled",
+            "purchase_url": "https://devtools-licensing.fly.dev/catalog/"
+        })),
+    )
 }
 
-/// Verify a Paystack transaction.
 pub async fn verify_transaction(
     State(state): State<AppState>,
     headers: HeaderMap,
