@@ -241,6 +241,56 @@ fn compare_commands_surface_scan_warnings() {
 }
 
 #[test]
+fn compare_commands_fail_when_scan_coverage_is_partial() {
+    let dir = temp_dir("compare-partial");
+    let target = dir.join("target");
+    std::fs::create_dir_all(&target).unwrap();
+    std::fs::write(target.join("a.go"), "package clean\n").unwrap();
+    std::fs::write(target.join("b.go"), "package clean\n").unwrap();
+
+    let empty = dir.join("empty");
+    std::fs::create_dir_all(&empty).unwrap();
+    let baseline = dir.join("baseline.json");
+    let scan = bin()
+        .args(["scan"])
+        .arg(&empty)
+        .args(["--format", "json", "--output"])
+        .arg(&baseline)
+        .output()
+        .unwrap();
+    assert!(scan.status.success());
+
+    let budget_cases = [
+        ("PQC_GUARD_MAX_FILES", "1"),
+        ("PQC_GUARD_MAX_TOTAL_BYTES", "1"),
+        ("PQC_GUARD_MAX_RUNTIME_SECS", "0"),
+    ];
+    for (variable, value) in budget_cases {
+        for command in ["verify", "ci"] {
+            let out = bin()
+                .env(variable, value)
+                .args([command])
+                .arg(&target)
+                .args(["--baseline"])
+                .arg(&baseline)
+                .output()
+                .unwrap();
+            assert_eq!(
+                out.status.code(),
+                Some(2),
+                "{command} with {variable}={value} must reject partial coverage"
+            );
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(
+                stderr.contains("inconclusive") && stderr.contains("partial"),
+                "{command} with {variable}={value}: {stderr}"
+            );
+        }
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn verify_warns_when_no_baseline_fingerprint_matches() {
     let dir = temp_dir("verify-root-mismatch");
     let baseline = dir.join("baseline.json");

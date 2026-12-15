@@ -12,11 +12,11 @@ website and README.
 |---|---|---|
 | AST scanning for Go, Python, Rust, Java, C++ (5 source languages) | Implemented | `src/scanner/engine.rs`, `tests/{go,python,rust,java,cpp}_rules.rs` |
 | Labelled precision/recall corpus | Implemented | `tests/corpus.rs` (per-rule TP/FP/TN/FN; corpus v1, scanner version in output) |
-| Secret scanning (9 rules, redacted) | Implemented | `src/scanner/secrets.rs`, `tests/secret_leakage.rs` |
+| Secret scanning (9 rules, redacted) | Implemented | `src/scanner/secrets.rs`, `tests/secret_leakage.rs`; PEM certificate/key files are also scanned for secrets and redacted (`tests/redaction_canary.rs`) |
 | CycloneDX 1.6 CBOM export | Implemented | `src/cbom/cyclonedx.rs`, `tests/cbom.rs`, pinned schema + independent consumer in CI |
 | SARIF 2.1.0 export | Implemented | `src/cbom/sarif.rs`, `tests/sarif.rs`, pinned schema + independent consumer in CI |
 | Partial-coverage reporting | Implemented | `ScanReport.partial`, warnings in CBOM/SARIF, `tests/walker.rs` |
-| Baseline diff / CI gate | Implemented | `src/baseline.rs`, `tests/baseline.rs` |
+| Baseline diff / CI gate | Implemented | `src/baseline.rs`, `tests/baseline.rs`; partial scans make `ci`/`verify` exit 2 (`tests/cli.rs`) |
 | Fingerprint-scoped suppressions (`--suppress`) | Limited | `src/scanner/mod.rs`, `tests/redaction_canary.rs`; v1 JSON schema (`version`+`suppressions`) or legacy array; auditable in report; no auto-discovery policy yet |
 | MCP server (stdio, explicit workspace roots) | Limited | `src/mcp/`; explicit workspace-root authz + boundary tests (`src/mcp/tools.rs`). File reads use fd/openat+O_NOFOLLOW+containment checks; directory enumeration remains WalkBuilder path-based; concurrent swap race fixtures pass. |
 | Bounded scanning (files, bytes, runtime, binary cap) | Implemented | `ScanLimits`, `src/scanner/binary.rs`, `tests/walker.rs` |

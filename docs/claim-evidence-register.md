@@ -31,8 +31,8 @@ Last reviewed: 2026-12-16, scanner `0.6.1` (release commit 7a37897b; v0.6.1 rele
 | CycloneDX 1.6 CBOM | Implemented | `src/cbom/cyclonedx.rs`; schema pinned in `.github/schemas/`; `tests/cbom.rs` |
 | SARIF 2.1.0 | Implemented | `src/cbom/sarif.rs`; schema pinned in `.github/schemas/`; `tests/sarif.rs` |
 | Independent consumers can parse exports | Implemented | `scripts/independent_consumer.py` (sarif-tools, cyclonedx-python-lib) in CI |
-| Partial coverage is visible | Implemented | `ScanReport.partial`, warnings in CBOM metadata and SARIF invocations; `tests/walker.rs`, `tests/{cbom,sarif}.rs` |
-| Baseline diff and `ci --baseline` gate | Implemented | `src/baseline.rs`; `tests/baseline.rs` |
+| Partial coverage is visible | Implemented | `ScanReport.partial`, warnings in CBOM metadata and SARIF invocations; `ci`/`verify` exit 2 with an "inconclusive" error instead of passing on partial scans; `tests/walker.rs`, `tests/{cbom,sarif,cli}.rs` |
+| Baseline diff and `ci --baseline` gate | Implemented | `src/baseline.rs`; `tests/baseline.rs`; partial-coverage rejection in `tests/cli.rs` |
 | GitHub Action | Implemented | `action.yml`; pinned by full commit SHA in README |
 | GitLab CI integration | Planned | not implemented |
 
