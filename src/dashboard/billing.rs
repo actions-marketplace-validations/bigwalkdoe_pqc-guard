@@ -55,6 +55,28 @@ impl Tier {
     pub fn air_gapped(&self) -> bool {
         matches!(self, Tier::Enterprise)
     }
+
+    /// Numeric rank for tier comparisons (higher = more capable).
+    pub fn rank(&self) -> u8 {
+        match self {
+            Tier::Community => 0,
+            Tier::Team => 1,
+            Tier::Enterprise => 2,
+        }
+    }
+}
+
+/// Enforce a minimum tier for an org, returning 403 if the org's tier is below `min`.
+pub fn require_min_tier(
+    state: &AppState,
+    org: &str,
+    min: Tier,
+) -> Result<(), StatusCode> {
+    let tier = Tier::from_str_value(&state.storage.get_org_tier(org).unwrap_or_else(|_| "community".to_string()));
+    if tier.rank() < min.rank() {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    Ok(())
 }
 
 /// Stripe checkout session request.

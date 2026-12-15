@@ -3,6 +3,7 @@ pub mod billing;
 pub mod config;
 pub mod paystack;
 pub mod sso;
+pub mod stripe;
 pub mod storage;
 pub mod ui;
 
