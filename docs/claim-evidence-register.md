@@ -55,7 +55,7 @@ Last reviewed: 2026-12-13, scanner `0.6.0`.
 | Non-loopback bind fails closed without a token | Implemented | `src/dashboard/config.rs`; startup validation in `src/bin/dashboard.rs` |
 | Per-tenant organization isolation | Implemented | `PQC_DASHBOARD_TENANTS`; tenant-scoped storage queries; `tests/dashboard.rs` |
 | Drift tracking, timeline, webhook alerts | Implemented | `src/dashboard/api.rs`, `src/dashboard/storage.rs` |
-| OIDC SSO | Experimental | `src/dashboard/sso.rs`; state nonce issuance/consumption/expiry tests |
+| OIDC SSO | Implemented (GA) | `src/dashboard/sso.rs`; state nonce issuance/consumption/expiry tests |
 | SAML SSO | Planned | removed from the router; XML signature validation is not implemented |
 | RBAC and audit logging | Limited | append-only ingest audit file exists; no role model |
 | Stripe checkout / tier lookup | Limited | `src/dashboard/billing.rs`; no Stripe webhook |

@@ -401,6 +401,33 @@ impl Storage {
         })
     }
 
+    /// Aggregate all reports across every repo in an org (org-wide CBOM aggregation).
+    pub fn org_aggregate(&self, org: &str) -> Result<Vec<ReportRow>, StorageError> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT id, repo, \"commit\", branch, scanned_at, report_json FROM reports WHERE org = ?1 ORDER BY repo, scanned_at",
+        )?;
+        let rows = stmt.query_map(params![org], |row| {
+            let json: String = row.get(5)?;
+            let report: ScanReport = serde_json::from_str(&json).map_err(|_| {
+                rusqlite::Error::InvalidColumnType(5, "report_json".into(), rusqlite::types::Type::Text)
+            })?;
+            Ok(ReportRow {
+                id: row.get(0)?,
+                repo: row.get(1)?,
+                commit: row.get(2)?,
+                branch: row.get(3)?,
+                scanned_at: row.get(4)?,
+                report,
+            })
+        })?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
     pub fn delete_repo(&self, org: &str, repo: &str) -> Result<(), StorageError> {
         let conn = self.conn.lock().unwrap();
         conn.execute(

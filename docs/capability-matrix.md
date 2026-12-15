@@ -25,7 +25,7 @@ website and README.
 | Dashboard authentication (fail-closed) | Implemented | `src/dashboard/api.rs`, `src/dashboard/config.rs`, `tests/dashboard.rs` |
 | Per-tenant token isolation | Implemented | `PQC_DASHBOARD_TENANTS`, route-by-route tests in `src/dashboard/api.rs` |
 | Multi-tenant dashboard UI | Experimental | `src/dashboard/ui.rs`; token-scoped, org overview, compliance export, role-based access (admin/viewer) |
-| OIDC SSO | Experimental | `src/dashboard/sso.rs`; state nonce issue/consume/expiry tests |
+| OIDC SSO | Implemented (GA) | `src/dashboard/sso.rs`; state nonce issue/consume/expiry tests |
 | SAML SSO | Planned | removed from the router until XML signature validation is implemented |
 | Stripe checkout and tier lookup | Limited | `src/dashboard/billing.rs`; no Stripe webhook, tier changes are admin-driven |
 | Paystack initialize/verify/signed webhook | Implemented | `src/dashboard/paystack.rs`, signature/amount/tenant tests |

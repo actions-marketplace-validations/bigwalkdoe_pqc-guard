@@ -15,7 +15,7 @@ use axum::{
 use base64::Engine;
 use serde::Deserialize;
 
-use crate::dashboard::{billing, paystack, sso, storage::Storage, ui};
+use crate::dashboard::{billing, paystack, sso, storage::Storage, stripe, ui};
 use crate::scanner::ScanReport;
 
 const AUTH_COOKIE: &str = "pqc_token";
@@ -257,12 +257,15 @@ pub fn router(state: AppState) -> Router {
         .route("/logout", get(logout))
         .route("/api/repos", get(list_repos))
         .route("/api/overview", get(org_overview))
+        .route("/api/org/aggregate", get(org_aggregate))
+        .route("/api/compliance/evidence-pack", get(compliance_evidence_pack))
         .route("/api/export", get(export_report))
         .route("/api/export/csv", get(export_csv))
         .route("/api/tier", get(get_tier).post(set_tier))
         .route("/api/alerts", get(list_alerts))
         .route("/api/version", get(version_info))
         .route("/api/scan/container", post(scan_container))
+        .route("/api/scan/container/diff", post(scan_container_diff))
         .route("/api/onboard", post(onboard))
         .route("/api/webhook/test", post(test_webhook))
         .route("/api/config", get(dashboard_config))
@@ -283,12 +286,14 @@ pub fn router(state: AppState) -> Router {
         .route("/api/repos/:repo/findings", get(repo_findings))
         .route("/api/repos/:repo/summary", get(repo_summary))
         .route("/api/repos/:repo/pr-template", get(pr_template))
+        .route("/api/repos/:repo/pr-remediation", get(pr_remediation))
         .route("/api/repos/:repo/workflow", get(workflow_template))
         .route("/api/reports", post(ingest))
         .route("/api/reports/batch", post(ingest_batch))
         .merge(billing::router())
         .merge(sso::router())
         .merge(paystack::router())
+        .merge(stripe::router())
         .layer(middleware::from_fn_with_state(state.clone(), auth_layer))
         .with_state(state)
 }
@@ -550,12 +555,50 @@ async fn onboard(
 #[derive(Deserialize)]
 struct ContainerScanBody {
     dockerfile: String,
+    org: Option<String>,
+    repo: Option<String>,
+}
+
+/// Pure helper: baseline-aware diff between current and baseline finding counts.
+pub fn container_baseline_diff(current: usize, baseline: usize) -> (usize, i64) {
+    let new = current.saturating_sub(baseline);
+    let delta = current as i64 - baseline as i64;
+    (new, delta)
 }
 
 async fn scan_container(
     Json(body): Json<ContainerScanBody>,
 ) -> Json<Vec<crate::scanner::container::ContainerFinding>> {
     Json(crate::scanner::container::scan_dockerfile(&body.dockerfile))
+}
+
+async fn scan_container_diff(
+    State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
+    Json(body): Json<ContainerScanBody>,
+) -> Result<Json<serde_json::Value>, StatusCode> {
+    check_auth(&state, &headers)?;
+    let findings = crate::scanner::container::scan_dockerfile(&body.dockerfile);
+    let current = findings.len();
+    let org = body.org.clone().unwrap_or_else(|| "default".to_string());
+    let baseline = if let Some(repo) = body.repo.as_deref() {
+        state
+            .storage
+            .list_reports(&org, repo)
+            .ok()
+            .and_then(|rs| rs.last().map(|r| r.report.findings.len()))
+            .unwrap_or(0)
+    } else {
+        0
+    };
+    let (new_findings, delta) = container_baseline_diff(current, baseline);
+    Ok(Json(serde_json::json!({
+        "current": current,
+        "baseline": baseline,
+        "new_findings": new_findings,
+        "delta": delta,
+        "findings": findings,
+    })))
 }
 
 async fn version_info() -> Json<serde_json::Value> {
@@ -700,6 +743,56 @@ async fn org_overview(
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
 }
 
+async fn org_aggregate(
+    State(state): State<AppState>,
+    Query(q): Query<OrgQuery>,
+    headers: axum::http::HeaderMap,
+) -> Result<Json<Vec<crate::dashboard::ReportRow>>, StatusCode> {
+    check_auth(&state, &headers)?;
+    let org = authenticated_org(&state, &headers)?
+        .or(q.org)
+        .unwrap_or_else(|| "default".to_string());
+    crate::dashboard::billing::require_min_tier(&state, &org, crate::dashboard::billing::Tier::Team)?;
+    state
+        .storage
+        .org_aggregate(&org)
+        .map(Json)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
+}
+
+pub fn sign_evidence_pack(body: &[u8], secret: &str) -> String {
+    use ring::hmac;
+    let key = hmac::Key::new(hmac::HMAC_SHA256, secret.as_bytes());
+    let sig = hmac::sign(&key, body);
+    sig.as_ref().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+async fn compliance_evidence_pack(
+    State(state): State<AppState>,
+    Query(q): Query<OrgQuery>,
+    headers: axum::http::HeaderMap,
+) -> Result<Json<serde_json::Value>, StatusCode> {
+    check_auth(&state, &headers)?;
+    let org = authenticated_org(&state, &headers)?
+        .or(q.org)
+        .unwrap_or_else(|| "default".to_string());
+    crate::dashboard::billing::require_min_tier(&state, &org, crate::dashboard::billing::Tier::Team)?;
+    let overview = state.storage.org_overview(&org).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let reports = state.storage.org_aggregate(&org).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let generated_at = chrono::Utc::now().to_rfc3339();
+    let mut manifest = serde_json::json!({
+        "org": org,
+        "generated_at": generated_at,
+        "overview": overview,
+        "reports": reports,
+    });
+    let body = serde_json::to_vec(&manifest).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let secret = std::env::var("EVIDENCE_SIGNING_SECRET").unwrap_or_else(|_| "dev-evidence-secret".to_string());
+    let signature = sign_evidence_pack(&body, &secret);
+    manifest["signature"] = serde_json::json!(signature);
+    manifest["signature_alg"] = serde_json::json!("hmac-sha256");
+    Ok(Json(manifest))}
+
 async fn delete_repo(
     State(state): State<AppState>,
     Path(repo): Path<String>,
@@ -811,6 +904,39 @@ async fn pr_template(
             crate::dashboard::StorageError::NotFound(_) => StatusCode::NOT_FOUND,
             _ => StatusCode::INTERNAL_SERVER_ERROR,
         })
+}
+
+pub fn build_pr_remediation_body(repo: &str, current: usize, baseline: usize) -> String {
+    let (new, delta) = container_baseline_diff(current, baseline);
+    format!(
+        "## Automated PQC Migration PR\\n\\nRepo: {}\\nFindings: {} (baseline {} , +{})\\nDelta: {}\\n\\nGenerated by pqc-guard bot.\\n",
+        repo, current, baseline, new, delta
+    )
+}
+
+async fn pr_remediation(
+    State(state): State<AppState>,
+    Path(repo): Path<String>,
+    Query(q): Query<OrgQuery>,
+    headers: axum::http::HeaderMap,
+) -> Result<Json<serde_json::Value>, StatusCode> {
+    check_auth(&state, &headers)?;
+    let org = authenticated_org(&state, &headers)?
+        .or(q.org)
+        .unwrap_or_else(|| "default".to_string());
+    let reports = state.storage.list_reports(&org, &repo).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let latest = reports.first().ok_or(StatusCode::NOT_FOUND)?;
+    let current = latest.report.findings.len();
+    let baseline = reports.get(1).map(|r| r.report.findings.len()).unwrap_or(0);
+    let branch = format!("pqc-bot/{}-remediation", repo);
+    let body = build_pr_remediation_body(&repo, current, baseline);
+    Ok(Json(serde_json::json!({
+        "branch": branch,
+        "title": format!("pqc-guard: remediate quantum-vulnerable crypto in {}", repo),
+        "body": body,
+        "current_findings": current,
+        "baseline_findings": baseline,
+    })))
 }
 
 async fn repo_summary(
@@ -1052,6 +1178,43 @@ mod tests {
     #[test]
     fn valid_bearer_token_is_accepted() {
         assert!(check_auth(&state(Some("secret"), true), &bearer("secret")).is_ok());
+    }
+
+    #[test]
+    fn tier_enforcement_blocks_community_org() {
+        let st = state(None, false);
+        st.storage.set_org_tier("acme", "community").unwrap();
+        let res = crate::dashboard::billing::require_min_tier(&st, "acme", crate::dashboard::billing::Tier::Team);
+        assert_eq!(res, Err(axum::http::StatusCode::FORBIDDEN));
+        st.storage.set_org_tier("acme", "team").unwrap();
+        assert!(crate::dashboard::billing::require_min_tier(&st, "acme", crate::dashboard::billing::Tier::Team).is_ok());
+    }
+
+    #[test]
+    fn evidence_pack_signature_verifies() {
+        let body = b"{\"org\":\"acme\"}";
+        let sig = sign_evidence_pack(body, "secret");
+        // recompute
+        use ring::hmac;
+        let key = hmac::Key::new(hmac::HMAC_SHA256, b"secret");
+        let expected = hmac::sign(&key, body).as_ref().iter().map(|b| format!("{b:02x}")).collect::<String>();
+        assert_eq!(sig, expected);
+        assert_eq!(sig.len(), 64);
+    }
+
+    #[test]
+    fn build_pr_remediation_body_includes_counts() {
+        let body = build_pr_remediation_body("myrepo", 5, 2);
+        assert!(body.contains("myrepo"));
+        assert!(body.contains("Findings: 5"));
+        assert!(body.contains("baseline 2"));
+    }
+
+    #[test]
+    fn container_baseline_diff_computes_delta() {
+        assert_eq!(container_baseline_diff(5, 2), (3, 3));
+        assert_eq!(container_baseline_diff(2, 5), (0, -3));
+        assert_eq!(container_baseline_diff(4, 4), (0, 0));
     }
 
     fn tenant_state() -> AppState {

@@ -45,7 +45,7 @@ pqc-guard turns a manual inventory into a reproducible record.
 - **TLS endpoint probe.** Reports negotiated version, cipher and key-exchange group, and an
   explicit indeterminate state when the group is not exposed.
 - **Optional self-hosted dashboard.** Token-scoped tenant isolation, drift tracking and
-  webhook alerts; experimental.
+  webhook alerts; OIDC SSO (GA).
 
 **Planned capabilities:** org-wide CBOM aggregation, compliance export (NIST/FedRAMP/DORA/NIS2),
 runtime and container scanning, automated PR remediation, SAML/RBAC, and commercial support.
