@@ -1718,6 +1718,7 @@ dependencies = [
  "clap",
  "flate2",
  "ignore",
+ "libc",
  "openssl",
  "rayon",
  "regex",
