@@ -32,8 +32,8 @@ website and README.
 | Paystack initialize/verify/signed webhook | Implemented | `src/dashboard/paystack.rs`, signature/amount/tenant tests |
 | Drift alerts and audit log | Implemented | `src/dashboard/api.rs`; optional webhook URL and append-only audit file |
 | Air-gapped vendor packaging | Implemented | `Dockerfile.airgap`, `vendor/`, `scripts/airgap-bundle.sh` |
-| Release provenance verification | Implemented | `release.yml` attest + identity-checked verify gate, `scripts/verify-release.py`, `docs/release-verification.md` |
-| Artifact-bound SPDX SBOM | Implemented | `scripts/bind-sbom.py`, `scripts/test_release_verification.py` |
+| Release provenance verification | Implemented | `release.yml` attest + identity-checked verify gate, `scripts/verify-release.py`, `docs/release-verification.md`; v0.6.1 run 49655007794 verified all six assets (`docs/release-evidence-v0.6.1.md`) |
+| Artifact-bound SPDX SBOM | Implemented | `scripts/bind-sbom.py`, `scripts/test_release_verification.py`; v0.6.1 SBOMs bind the archive SHA-256 (`docs/release-evidence-v0.6.1.md`) |
 | Version consistency | Implemented | `scripts/check-version-consistency.sh` in CI |
 | Automated PR remediation bot | Planned | not implemented |
 | Compliance export (NIST/FedRAMP/DORA/NIS2) | Planned | not implemented |
