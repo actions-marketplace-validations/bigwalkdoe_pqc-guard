@@ -18,7 +18,7 @@ website and README.
 | Partial-coverage reporting | Implemented | `ScanReport.partial`, warnings in CBOM/SARIF, `tests/walker.rs` |
 | Baseline diff / CI gate | Implemented | `src/baseline.rs`, `tests/baseline.rs` |
 | Fingerprint-scoped suppressions (`--suppress`) | Limited | `src/scanner/mod.rs`, `tests/redaction_canary.rs`; v1 JSON schema (`version`+`suppressions`) or legacy array; auditable in report; no auto-discovery policy yet |
-| MCP server (stdio, explicit workspace roots) | Implemented | `src/mcp/`, workspace-root boundary tests in `src/mcp/tools.rs` |
+| MCP server (stdio, explicit workspace roots) | Limited | `src/mcp/`; explicit workspace-root authz + boundary tests (`src/mcp/tools.rs`). File reads use fd/openat+O_NOFOLLOW+containment checks; directory enumeration remains WalkBuilder path-based; concurrent swap race fixtures pass. |
 | Bounded scanning (files, bytes, runtime, binary cap) | Implemented | `ScanLimits`, `src/scanner/binary.rs`, `tests/walker.rs` |
 | X.509 certificate and dependency-lockfile scanning | Limited | `src/scanner/certs.rs`, `src/scanner/deps.rs`; heuristic, not full SBOM resolution |
 | ELF/Mach-O/PE binary marker scanning | Limited | `src/scanner/binary.rs`; marker strings only, no disassembly |
