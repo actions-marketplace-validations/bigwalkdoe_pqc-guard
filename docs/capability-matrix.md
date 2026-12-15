@@ -17,7 +17,7 @@ website and README.
 | SARIF 2.1.0 export | Implemented | `src/cbom/sarif.rs`, `tests/sarif.rs`, pinned schema + independent consumer in CI |
 | Partial-coverage reporting | Implemented | `ScanReport.partial`, warnings in CBOM/SARIF, `tests/walker.rs` |
 | Baseline diff / CI gate | Implemented | `src/baseline.rs`, `tests/baseline.rs` |
-| Fingerprint-scoped suppressions (`--suppress`) | Limited | `src/scanner/mod.rs`, `tests/redaction_canary.rs`; JSON file, auditable in report |
+| Fingerprint-scoped suppressions (`--suppress`) | Limited | `src/scanner/mod.rs`, `tests/redaction_canary.rs`; v1 JSON schema (`version`+`suppressions`) or legacy array; auditable in report; no auto-discovery policy yet |
 | MCP server (stdio, explicit workspace roots) | Implemented | `src/mcp/`, workspace-root boundary tests in `src/mcp/tools.rs` |
 | Bounded scanning (files, bytes, runtime, binary cap) | Implemented | `ScanLimits`, `src/scanner/binary.rs`, `tests/walker.rs` |
 | X.509 certificate and dependency-lockfile scanning | Limited | `src/scanner/certs.rs`, `src/scanner/deps.rs`; heuristic, not full SBOM resolution |

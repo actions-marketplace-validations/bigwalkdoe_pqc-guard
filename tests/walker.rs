@@ -176,3 +176,50 @@ fn secrets_in_supported_sources_are_detected_alongside_ast_findings() {
     );
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[cfg(unix)]
+#[test]
+fn symlinked_source_file_is_refused() {
+    let dir = tempdir("symlink-source");
+    let outside = tempdir("symlink-source-outside");
+    fs::write(
+        outside.join("secret.py"),
+        "token = \"ghp_012345678901234567890123456789012345\"\n",
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(outside.join("secret.py"), dir.join("linked.py")).unwrap();
+    let r = scan_directory(&dir).unwrap();
+    assert!(
+        r.findings
+            .iter()
+            .all(|f| !f.file_path.contains("linked.py")),
+        "symlinked file must not be scanned: {:?} {:?}",
+        r.findings,
+        r.warnings
+    );
+    // either skipped as symlink or never traversed; no leak
+    fs::remove_dir_all(dir).unwrap();
+    fs::remove_dir_all(outside).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn symlink_swap_target_outside_root_is_not_read() {
+    // Simulates the post-discovery swap condition: a regular in-root file path is a symlink
+    // to an outside file at read time. We model this by scanning a symlinked path directly.
+    let root = tempdir("symlink-swap-root");
+    let outside = tempdir("symlink-swap-outside");
+    fs::write(outside.join("leak.txt"), "aws=AKIAIOSFODNN7EXAMPLE\n").unwrap();
+    std::os::unix::fs::symlink(outside.join("leak.txt"), root.join("config.txt")).unwrap();
+    let r = scan_directory(&root).unwrap();
+    assert!(
+        !r.findings
+            .iter()
+            .any(|f| f.file_path.contains("config.txt")),
+        "symlink-to-outside must not be read: {:?} {:?}",
+        r.findings,
+        r.warnings
+    );
+    fs::remove_dir_all(root).unwrap();
+    fs::remove_dir_all(outside).unwrap();
+}

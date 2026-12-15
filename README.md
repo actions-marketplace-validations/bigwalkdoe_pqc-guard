@@ -113,6 +113,7 @@ pqc-guard ci . --baseline .github/pqc-baseline.json
 pqc-guard scan-tls example.com:443 --format json
 
 # Suppress a reviewed occurrence (fingerprint-scoped, auditable)
+# File format (v1): {"version":1,"suppressions":[{"fingerprint":"<sha256>","rule_id":"...","reason":"..."}]}
 pqc-guard scan . --suppress .pqc-guard-suppress.json
 
 # Secret scanning (automatic during scan)

@@ -222,7 +222,7 @@
       <thead><tr><th>Tier</th><th>Community (Free Forever)</th><th>Team ($49 / active dev / mo)</th><th>Enterprise (Custom Annual)</th></tr></thead>
       <tbody>
         <tr><td><strong>Best For</strong></td><td>Individual devs &amp; open-source repos</td><td>Growing orgs (10–100 devs)</td><td>Regulated FinTech, HealthTech &amp; Defense</td></tr>
-        <tr><td><strong>Core Capabilities</strong></td><td>Unlimited local CLI AST scans<br>Local MCP server &amp; NIST migration guidance<br>Single-repo CycloneDX CBOM &amp; SARIF<br>CI baseline diff gate in the CLI (<code>pqc-guard ci --baseline</code>)</td><td>Everything in Community<br>Managed multi-repo dashboard &amp; drift tracking<br>PR automation and team workflow controls</td><td>Everything in Team<br>Air-gapped / VPC self-hosted packaging<br>SAML SSO + RBAC<br>Zero telemetry, deployment support</td></tr>
+        <tr><td><strong>Core Capabilities</strong></td><td>Unlimited local CLI AST scans<br>Local MCP server &amp; NIST migration guidance<br>Single-repo CycloneDX CBOM &amp; SARIF<br>CI baseline diff gate in the CLI (<code>pqc-guard ci --baseline</code>)</td><td>Everything in Community<br>Managed multi-repo dashboard &amp; drift tracking<br>PR automation and team workflow controls</td><td>Everything in Team<br>Air-gapped / VPC self-hosted packaging<br>OIDC SSO + tenant roles (SAML limited)<br>Deployment support (scoped per contract)</td></tr>
         <tr><td><strong>CTA</strong></td><td><a class="cta secondary" href="https://github.com/bigwalkdoe/pqc-guard#install">Get Started Free</a></td><td><a class="cta secondary" href="https://pqc-guard.fly.dev">View Dashboard</a></td><td><a class="cta primary" href="mailto:arcvanti@gmail.com?subject=Enterprise%20inquiry">Contact Security Sales</a></td></tr>
       </tbody>
     </table>
@@ -232,12 +232,12 @@
 
 <section id="contracts">
   <div class="container">
-    <h2>Enterprise-Ready Today</h2>
-    <p style="text-align:center;max-width:760px;margin:0 auto 2rem;">Run pqc-guard in your own environment and produce auditable cryptographic evidence without sending source code to a third-party scanner.</p>
+    <h2>Enterprise Controls</h2>
+    <p style="text-align:center;max-width:760px;margin:0 auto 2rem;">Run pqc-guard in your own environment and produce cryptographic evidence. See the capability matrix and claim evidence register for implemented, limited, and planned status.</p>
     <div class="grid">
-      <div class="card"><h3>Air-Gapped Deployment</h3><p>Self-hosted packaging with vendored dependencies. Zero external telemetry by default; runs entirely on your laptop, CI runner, or VPC.</p></div>
-      <div class="card"><h3>SAML SSO + RBAC</h3><p>SAML config, metadata, signature verification and ACS implemented; RBAC (admin/viewer) enforced on mutating endpoints. OIDC login/callback also available (GA).</p></div>
-      <div class="card"><h3>CycloneDX / SARIF Exports</h3><p>Machine-readable CBOM (CycloneDX 1.6) and SARIF 2.1.0 output validated against pinned schemas in CI—ready for audit trails and tooling.</p></div>
+      <div class="card"><h3>Air-Gapped Deployment</h3><p>Self-hosted packaging with vendored dependencies. Local scan modes make no network calls; live TLS probing connects only to the endpoint you specify.</p></div>
+      <div class="card"><h3>SSO + Tenant Roles (Limited)</h3><p>OIDC login/callback implemented. SAML config, metadata, signature verification, and ACS endpoint are implemented (limited). Admin/viewer roles enforced on admin/config routes.</p></div>
+      <div class="card"><h3>CycloneDX / SARIF Exports</h3><p>Machine-readable CBOM (CycloneDX 1.6) and SARIF 2.1.0 output validated against pinned schemas in CI, with invalid-fixture rejection.</p></div>
       <div class="card"><h3>Pilot &amp; Contract Scoping</h3><p>MSA/SLA/security questionnaire scoping is discussed per pilot; templates and committed response terms are not published as standard.</p></div>
     </div>
     <p style="text-align:center;margin-top:2rem;color:var(--muted);font-size:.9rem;">Ready to evaluate? <a href="mailto:arcvanti@gmail.com?subject=15-min%20Architecture%20Review" style="color:var(--accent);">Request a 15-min Architecture Review</a> or email <a href="mailto:arcvanti@gmail.com" style="color:var(--accent);">arcvanti@gmail.com</a>.</p>

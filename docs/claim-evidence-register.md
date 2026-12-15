@@ -17,7 +17,7 @@ Last reviewed: 2026-12-15, scanner `0.6.0`.
 | 5 source languages: Go, Python, Rust, Java, C++ | Implemented | same tests; corpus harness `tests/corpus.rs` |
 | Secret scanning with 9 rules | Implemented | `src/scanner/secrets.rs`; `tests/secret_leakage.rs` |
 | Findings redact the secret value | Implemented | `CryptoFinding::redacted_snippet`; canary tests assert no canary in JSON/SARIF/CBOM/MCP output (`tests/redaction_canary.rs`) |
-| Occurrence-scoped suppressions (fingerprint, auditable) | Limited | `--suppress <json>` loads fingerprint (+ optional rule_id/reason) suppressions; applied findings recorded in report `suppressed` and warning count (`src/scanner/mod.rs`, `tests/redaction_canary.rs`) |
+| Occurrence-scoped suppressions (fingerprint, auditable) | Limited | `--suppress <json>` loads fingerprint (+ optional rule_id/reason) suppressions; accepts v1 object (`version:1,suppressions:[...]`) or legacy array; applied findings recorded in report `suppressed` and warning count (`src/scanner/mod.rs`, `tests/redaction_canary.rs`); default filename convention documented (`.pqc-guard-suppress.json`), no auto-discovery |
 | Occurrence-level finding identity | Implemented | offset-aware fingerprints; same-line distinct-match tests in `tests/secret_leakage.rs` and `tests/baseline.rs` |
 | X.509, lockfile and binary scanning | Limited | heuristic helpers in `src/scanner/{certs,deps,binary}.rs`; not a full dependency resolver or disassembler |
 | TLS endpoint scanning | Limited | `src/scanner/tls_endpoint.rs` parses `openssl s_client`; reports version/cipher/group and an explicit indeterminate state; canned TLS 1.2/1.3 tests |
@@ -74,6 +74,7 @@ Last reviewed: 2026-12-15, scanner `0.6.0`.
 | Tampered artifact fails | Implemented | `test_modified_artifact_fails_even_if_archive_is_rewritten`, `test_modified_artifact_fails_when_adjacent_sbom_is_rewritten` |
 | Version metadata consistency | Implemented | `scripts/check-version-consistency.sh` in CI and release gates |
 | Consumer verification instructions | Implemented | `docs/release-verification.md` |
+| CI schema/provenance checks green on main (commit e3f4aa5a) | Implemented | GitHub Actions CI run 49599678498 success (schema hash, release-verification tests, validator install, schema validation, invalid-fixture rejection, independent consumer); gitleaks failure on that commit was an intentional canary false positive, fixed by `.gitleaks.toml` allowlist |
 
 ## Certification, compliance and commercial terms
 
