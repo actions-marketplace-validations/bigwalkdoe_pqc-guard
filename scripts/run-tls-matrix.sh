@@ -24,5 +24,9 @@ echo
 for ep in "${ENDPOINTS[@]}"; do
   echo "=== $ep ==="
   cargo run --quiet --bin pqc-guard -- scan-tls "$ep" --format json || echo "{\"endpoint\":\"$ep\",\"error\":true}"
+  for ver in 1.2 1.3; do
+    echo "=== $ep (tls $ver) ==="
+    cargo run --quiet --bin pqc-guard -- scan-tls "$ep" --format json --tls-version "$ver" || echo "{\"endpoint\":\"$ep\",\"tls_version\":\"$ver\",\"error\":true}"
+  done
   echo
 done

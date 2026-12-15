@@ -130,6 +130,9 @@ struct ScanTlsArgs {
     /// Output format.
     #[arg(long, value_enum, default_value_t = Format::Table)]
     format: Format,
+    /// Force TLS protocol version for the probe (e.g. "1.2" or "1.3").
+    #[arg(long)]
+    tls_version: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -343,7 +346,10 @@ fn run_ingest(args: IngestArgs) -> Result<ExitCode> {
 }
 
 fn run_scan_tls(args: ScanTlsArgs) -> Result<ExitCode> {
-    match pqc_guard::scanner::tls_endpoint::scan_endpoint(&args.endpoint) {
+    match pqc_guard::scanner::tls_endpoint::scan_endpoint_with_options(
+        &args.endpoint,
+        args.tls_version.as_deref(),
+    ) {
         Ok(scan) => {
             if matches!(args.format, Format::Json) {
                 let out = serde_json::json!({

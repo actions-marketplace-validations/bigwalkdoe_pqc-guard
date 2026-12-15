@@ -29,15 +29,33 @@ pub struct TlsScan {
 }
 
 pub fn scan_endpoint(endpoint: &str) -> Result<TlsScan, String> {
+    scan_endpoint_with_options(endpoint, None)
+}
+
+pub fn scan_endpoint_with_options(
+    endpoint: &str,
+    tls_version: Option<&str>,
+) -> Result<TlsScan, String> {
+    let mut args: Vec<String> = vec![
+        "s_client".into(),
+        "-connect".into(),
+        endpoint.into(),
+        "-showcerts".into(),
+        "-servername".into(),
+        endpoint.split(':').next().unwrap_or(endpoint).into(),
+    ];
+    match tls_version {
+        Some("1.2") => args.push("-tls1_2".into()),
+        Some("1.3") => args.push("-tls1_3".into()),
+        Some(other) => {
+            return Err(format!(
+                "unsupported --tls-version {other} (supported: 1.2, 1.3)"
+            ));
+        }
+        None => {}
+    }
     let child = Command::new("openssl")
-        .args([
-            "s_client",
-            "-connect",
-            endpoint,
-            "-showcerts",
-            "-servername",
-            endpoint.split(':').next().unwrap_or(endpoint),
-        ])
+        .args(&args)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
