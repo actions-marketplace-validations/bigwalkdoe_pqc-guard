@@ -67,10 +67,18 @@ jobs:
           tar -czf "pqc-guard-${{ matrix.target }}.tar.gz" -C dist pqc-guard
           sha256sum "pqc-guard-${{ matrix.target }}.tar.gz" > "pqc-guard-${{ matrix.target }}.tar.gz.sha256"
 
+      - name: Stage SBOM input
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p sbom-input
+          cp Cargo.lock sbom-input/
+          cp dist/pqc-guard sbom-input/
+
       - name: Generate SBOM for the release binary
         uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0
         with:
-          path: dist/pqc-guard
+          path: sbom-input
           format: spdx-json
           output-file: "pqc-guard-${{ matrix.target }}.spdx.json"
           upload-artifact: false
