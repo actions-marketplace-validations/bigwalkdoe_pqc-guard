@@ -377,10 +377,42 @@ pub fn filter_critical(report: &ScanReport) -> ScanReport {
     filtered
 }
 
+#[derive(Debug, Clone, Deserialize)]
+struct SuppressionFile {
+    #[serde(default)]
+    version: Option<u32>,
+    #[serde(default)]
+    suppressions: Vec<Suppression>,
+}
+
+/// Load suppressions from JSON.
+/// Accepted formats:
+/// - v1 object: `{"version":1,"suppressions":[{"fingerprint":"...","rule_id":"...","reason":"..."}]}`
+/// - legacy array: `[{"fingerprint":"..."}]`
 pub fn load_suppressions(path: &Path) -> Result<Vec<Suppression>, ScanError> {
     let text = fs::read_to_string(path).map_err(|e| ScanError::Io(e.to_string()))?;
-    serde_json::from_str(&text)
-        .map_err(|e| ScanError::Io(format!("invalid suppression file {}: {e}", path.display())))
+    if let Ok(file) = serde_json::from_str::<SuppressionFile>(&text) {
+        if let Some(v) = file.version {
+            if v != 1 {
+                return Err(ScanError::Io(format!(
+                    "unsupported suppression file version {v} in {} (supported: 1)",
+                    path.display()
+                )));
+            }
+        }
+        if file.version.is_some()
+            || !file.suppressions.is_empty()
+            || text.contains("\"suppressions\"")
+        {
+            return Ok(file.suppressions);
+        }
+    }
+    serde_json::from_str::<Vec<Suppression>>(&text).map_err(|e| {
+        ScanError::Io(format!(
+            "invalid suppression file {}: {e} (expected v1 object with version/suppressions or legacy array)",
+            path.display()
+        ))
+    })
 }
 
 /// Apply occurrence-scoped suppressions by fingerprint (and optional rule_id).
@@ -442,33 +474,78 @@ fn ensure_within_root(root: &Path, path: &Path) -> Result<PathBuf, String> {
     }
 }
 
-fn scan_file(parser: &mut Parser, root: &Path, path: &Path) -> FileOutcome {
-    let rel_path = relative_path(root, path);
-    let path = match ensure_within_root(root, path) {
-        Ok(p) => p,
-        Err(e) => return FileOutcome::skipped(format!("{rel_path}: skipped ({e})")),
-    };
-    let metadata = match fs::metadata(&path) {
-        Ok(metadata) => metadata,
-        Err(error) => return FileOutcome::skipped(format!("{rel_path}: {error}")),
-    };
-    if metadata.len() > MAX_FILE_SIZE {
-        return FileOutcome::skipped(format!(
-            "{rel_path}: skipped ({} bytes exceeds 1 MiB limit)",
-            metadata.len()
+/// Open a file for scanning and verify the opened handle is the same regular file
+/// within the canonical scan root. This mitigates TOCTOU/symlink-swap races by
+/// rejecting symlinks, reading from the opened fd, and confirming inode/device identity.
+fn open_regular_within_root(
+    root: &Path,
+    path: &Path,
+    max_bytes: u64,
+) -> Result<(fs::File, PathBuf, u64), String> {
+    let canonical = ensure_within_root(root, path)?;
+    let lmeta = fs::symlink_metadata(&canonical)
+        .map_err(|e| format!("failed to lstat {}: {e}", path.display()))?;
+    if lmeta.file_type().is_symlink() {
+        return Err(format!("refusing to scan symlink: {}", path.display()));
+    }
+    if !lmeta.is_file() {
+        return Err(format!("not a regular file: {}", path.display()));
+    }
+    let file = fs::File::open(&canonical)
+        .map_err(|e| format!("failed to open {}: {e}", path.display()))?;
+    let meta = file
+        .metadata()
+        .map_err(|e| format!("failed to stat {}: {e}", path.display()))?;
+    if !meta.is_file() {
+        return Err(format!("not a regular file: {}", path.display()));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if lmeta.dev() != meta.dev() || lmeta.ino() != meta.ino() {
+            return Err(format!(
+                "file changed during open (inode mismatch): {}",
+                path.display()
+            ));
+        }
+    }
+    // Re-confirm containment after open (best-effort defense-in-depth).
+    let reopened = canonical
+        .canonicalize()
+        .map_err(|e| format!("failed to re-canonicalize {}: {e}", path.display()))?;
+    if reopened != root && !reopened.starts_with(root) {
+        return Err(format!(
+            "path escapes scan root after open: {}",
+            path.display()
         ));
     }
-    let bytes = match fs::read(&path) {
-        Ok(bytes) => bytes,
-        Err(error) => return FileOutcome::skipped(format!("{rel_path}: {error}")),
+    if meta.len() > max_bytes {
+        return Err(format!(
+            "{} bytes exceeds {} byte limit",
+            meta.len(),
+            max_bytes
+        ));
+    }
+    Ok((file, canonical, meta.len()))
+}
+
+fn scan_file(parser: &mut Parser, root: &Path, path: &Path) -> FileOutcome {
+    let rel_path = relative_path(root, path);
+    let (mut file, canonical, _len) = match open_regular_within_root(root, path, MAX_FILE_SIZE) {
+        Ok(v) => v,
+        Err(e) => return FileOutcome::skipped(format!("{rel_path}: skipped ({e})")),
     };
+    let mut bytes = Vec::new();
+    if let Err(error) = std::io::Read::read_to_end(&mut file, &mut bytes) {
+        return FileOutcome::skipped(format!("{rel_path}: {error}"));
+    }
     let source = match String::from_utf8(bytes) {
         Ok(source) => source,
         Err(error) => {
             return FileOutcome::skipped(format!("{rel_path}: skipped (invalid UTF-8: {error})"));
         }
     };
-    let Some(language) = Language::from_path(&path) else {
+    let Some(language) = Language::from_path(&canonical) else {
         return FileOutcome::skipped(format!("{rel_path}: unsupported file type"));
     };
     match scan_with_parser(parser, language, &rel_path, &source) {
@@ -490,24 +567,14 @@ fn scan_file(parser: &mut Parser, root: &Path, path: &Path) -> FileOutcome {
 /// Scan a non-source text file for secrets within the per-file size cap.
 fn scan_text_file(root: &Path, path: &Path) -> FileOutcome {
     let rel_path = relative_path(root, path);
-    let path = match ensure_within_root(root, path) {
-        Ok(p) => p,
+    let (mut file, _canonical, _len) = match open_regular_within_root(root, path, MAX_FILE_SIZE) {
+        Ok(v) => v,
         Err(e) => return FileOutcome::skipped(format!("{rel_path}: skipped ({e})")),
     };
-    let metadata = match fs::metadata(&path) {
-        Ok(metadata) => metadata,
-        Err(error) => return FileOutcome::skipped(format!("{rel_path}: {error}")),
-    };
-    if metadata.len() > MAX_FILE_SIZE {
-        return FileOutcome::skipped(format!(
-            "{rel_path}: skipped ({} bytes exceeds 1 MiB limit)",
-            metadata.len()
-        ));
+    let mut bytes = Vec::new();
+    if let Err(error) = std::io::Read::read_to_end(&mut file, &mut bytes) {
+        return FileOutcome::skipped(format!("{rel_path}: {error}"));
     }
-    let bytes = match fs::read(path) {
-        Ok(bytes) => bytes,
-        Err(error) => return FileOutcome::skipped(format!("{rel_path}: {error}")),
-    };
     let source = match String::from_utf8(bytes) {
         Ok(source) => source,
         Err(error) => {
@@ -523,24 +590,14 @@ fn scan_text_file(root: &Path, path: &Path) -> FileOutcome {
 
 fn scan_cert_file(root: &Path, path: &Path) -> FileOutcome {
     let rel_path = relative_path(root, path);
-    let path = match ensure_within_root(root, path) {
-        Ok(p) => p,
+    let (mut file, _canonical, _len) = match open_regular_within_root(root, path, MAX_FILE_SIZE) {
+        Ok(v) => v,
         Err(e) => return FileOutcome::skipped(format!("{rel_path}: skipped ({e})")),
     };
-    let metadata = match fs::metadata(&path) {
-        Ok(m) => m,
-        Err(e) => return FileOutcome::skipped(format!("{rel_path}: {e}")),
-    };
-    if metadata.len() > MAX_FILE_SIZE {
-        return FileOutcome::skipped(format!(
-            "{rel_path}: skipped ({} bytes exceeds 1 MiB limit)",
-            metadata.len()
-        ));
+    let mut bytes = Vec::new();
+    if let Err(error) = std::io::Read::read_to_end(&mut file, &mut bytes) {
+        return FileOutcome::skipped(format!("{rel_path}: {error}"));
     }
-    let bytes = match fs::read(&path) {
-        Ok(b) => b,
-        Err(e) => return FileOutcome::skipped(format!("{rel_path}: {e}")),
-    };
 
     let mut findings = Vec::new();
     let mut parsed_any = false;

@@ -186,3 +186,40 @@ fn suppression_is_occurrence_scoped_and_auditable() {
     assert_no_canary(&json, "suppressed JSON report");
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn suppression_file_supports_versioned_and_legacy_formats() {
+    let dir = std::env::temp_dir().join(format!("pqc-suppress-fmt-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let legacy = dir.join("legacy.json");
+    fs::write(
+        &legacy,
+        r#"[{"fingerprint":"abc","rule_id":"secret-aws-access-key","reason":"ok"}]"#,
+    )
+    .unwrap();
+    let loaded = pqc_guard::scanner::load_suppressions(&legacy).unwrap();
+    assert_eq!(loaded.len(), 1);
+    assert_eq!(loaded[0].fingerprint, "abc");
+
+    let v1 = dir.join("v1.json");
+    fs::write(
+        &v1,
+        r#"{"version":1,"suppressions":[{"fingerprint":"def"}]}"#,
+    )
+    .unwrap();
+    let loaded = pqc_guard::scanner::load_suppressions(&v1).unwrap();
+    assert_eq!(loaded.len(), 1);
+    assert_eq!(loaded[0].fingerprint, "def");
+
+    let bad = dir.join("bad.json");
+    fs::write(&bad, r#"{"version":2,"suppressions":[]}"#).unwrap();
+    let err = pqc_guard::scanner::load_suppressions(&bad)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("unsupported suppression file version 2"),
+        "{err}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
