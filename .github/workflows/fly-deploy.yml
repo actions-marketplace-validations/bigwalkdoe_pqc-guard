@@ -9,6 +9,7 @@ on:
       - "src/**"
       - "Cargo.toml"
       - "Cargo.lock"
+  workflow_dispatch:
 
 jobs:
   deploy:
