@@ -22,7 +22,7 @@ website and README.
 | Bounded scanning (files, bytes, runtime, binary cap) | Implemented | `ScanLimits`, `src/scanner/binary.rs`, `tests/walker.rs` |
 | X.509 certificate and dependency-lockfile scanning | Limited | `src/scanner/certs.rs`, `src/scanner/deps.rs`; heuristic, not full SBOM resolution |
 | ELF/Mach-O/PE binary marker scanning | Limited | `src/scanner/binary.rs`; marker strings only, no disassembly |
-| TLS endpoint probe (version, cipher, negotiated group) | Limited | `src/scanner/tls_endpoint.rs`, `docs/tls-coverage.md`; reports indeterminate when the group is absent |
+| TLS endpoint probe (version, cipher, negotiated group) | Limited | `src/scanner/tls_endpoint.rs`, `docs/tls-coverage.md`, `docs/tls-live-matrix.md`; reports indeterminate when the group is absent; live matrix observed on 2026-12-16 |
 | Dashboard authentication (fail-closed) | Implemented | `src/dashboard/api.rs`, `src/dashboard/config.rs`, `tests/dashboard.rs` |
 | Per-tenant token isolation | Implemented | `PQC_DASHBOARD_TENANTS`, route-by-route tests in `src/dashboard/api.rs` |
 | Multi-tenant dashboard UI | Experimental | `src/dashboard/ui.rs`; token-scoped, org overview, compliance export, role-based access (admin/viewer) |
