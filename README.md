@@ -5,7 +5,7 @@
 **Deterministic scanner for quantum-vulnerable cryptography and secrets in Go, Python, Rust, Java, and C++.**
 
 [![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
-[![Version](https://img.shields.io/badge/version-0.6.0-0ea5e9?style=flat-square)](Cargo.toml)
+[![Version](https://img.shields.io/badge/version-0.6.1-0ea5e9?style=flat-square)](Cargo.toml)
 
 [Quickstart](#quickstart) • [MCP Setup](#mcp-server-setup) • [Usage](#usage) • [Development](#development)
 
@@ -133,7 +133,7 @@ pqc-guard ci . --baseline pqc-baseline.json
 ### GitHub Action
 
 ```yaml
-- uses: bigwalkdoe/pqc-guard@30a38a38f5ba2b48c1f63827666512e4859f7168 # v0.6.0
+- uses: bigwalkdoe/pqc-guard@30a38a38f5ba2b48c1f63827666512e4859f7168 # v0.6.1
   with:
     path: .
     baseline: .github/pqc-baseline.json
