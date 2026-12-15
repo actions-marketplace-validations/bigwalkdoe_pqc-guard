@@ -98,68 +98,19 @@ pub struct CheckoutResponse {
 }
 
 /// Create a Stripe checkout session for upgrading an org.
+/// Purchases are handled by the Devtools Licensing catalog.
 pub async fn create_checkout(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Json(req): Json<CheckoutRequest>,
-) -> Result<Json<CheckoutResponse>, StatusCode> {
-    authorize_org(&state, &headers, &req.org)?;
-    let tier = Tier::from_str_value(&req.tier);
-    if tier == Tier::Community {
-        return Err(StatusCode::BAD_REQUEST);
-    }
-
-    let stripe_key =
-        std::env::var("STRIPE_SECRET_KEY").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    let seats = req.seats.unwrap_or(1);
-
-    // Call Stripe REST API to create checkout session
-    let client = reqwest::Client::new();
-    let params = vec![
-        ("mode", "subscription".to_string()),
-        ("success_url", req.success_url.clone()),
-        ("cancel_url", req.cancel_url.clone()),
-        ("line_items[0][price]", price_id_for_tier(tier).to_string()),
-        ("line_items[0][quantity]", seats.to_string()),
-        ("metadata[org]", req.org.clone()),
-        ("metadata[tier]", tier.as_str().to_string()),
-    ];
-
-    let resp = client
-        .post("https://api.stripe.com/v1/checkout/sessions")
-        .header("Authorization", format!("Bearer {}", stripe_key))
-        .form(&params)
-        .send()
-        .await
-        .map_err(|_| StatusCode::BAD_GATEWAY)?;
-
-    if !resp.status().is_success() {
-        eprintln!("Stripe error: {}", resp.text().await.unwrap_or_default());
-        return Err(StatusCode::BAD_GATEWAY);
-    }
-
-    let body: serde_json::Value = resp.json().await.map_err(|_| StatusCode::BAD_GATEWAY)?;
-    let url = body["url"]
-        .as_str()
-        .ok_or(StatusCode::BAD_GATEWAY)?
-        .to_string();
-    let id = body["id"]
-        .as_str()
-        .ok_or(StatusCode::BAD_GATEWAY)?
-        .to_string();
-
-    Ok(Json(CheckoutResponse {
-        checkout_url: url,
-        session_id: id,
-    }))
-}
-
-fn price_id_for_tier(tier: Tier) -> &'static str {
-    match tier {
-        Tier::Team => "price_team_monthly_49",
-        Tier::Enterprise => "price_enterprise_annual",
-        Tier::Community => "",
-    }
+    State(_state): State<AppState>,
+    _headers: HeaderMap,
+    Json(_req): Json<CheckoutRequest>,
+) -> (StatusCode, Json<serde_json::Value>) {
+    (
+        StatusCode::GONE,
+        Json(serde_json::json!({
+            "error": "in-app purchases disabled",
+            "purchase_url": "https://devtools-licensing.fly.dev/catalog/"
+        })),
+    )
 }
 
 /// Get current tier for an org.
