@@ -67,12 +67,13 @@ impl Tier {
 }
 
 /// Enforce a minimum tier for an org, returning 403 if the org's tier is below `min`.
-pub fn require_min_tier(
-    state: &AppState,
-    org: &str,
-    min: Tier,
-) -> Result<(), StatusCode> {
-    let tier = Tier::from_str_value(&state.storage.get_org_tier(org).unwrap_or_else(|_| "community".to_string()));
+pub fn require_min_tier(state: &AppState, org: &str, min: Tier) -> Result<(), StatusCode> {
+    let tier = Tier::from_str_value(
+        &state
+            .storage
+            .get_org_tier(org)
+            .unwrap_or_else(|_| "community".to_string()),
+    );
     if tier.rank() < min.rank() {
         return Err(StatusCode::FORBIDDEN);
     }

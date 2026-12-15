@@ -23,7 +23,12 @@ pub struct StripeEventData {
 
 /// Verify a Stripe webhook signature.
 /// Stripe-Signature header format: `t=<timestamp>,v1=<hexsig>[,v1=...]`.
-pub fn verify_stripe_signature(secret: &str, body: &[u8], signature_header: &str, tolerance_secs: i64) -> bool {
+pub fn verify_stripe_signature(
+    secret: &str,
+    body: &[u8],
+    signature_header: &str,
+    tolerance_secs: i64,
+) -> bool {
     let mut timestamp: Option<i64> = None;
     let mut signatures: Vec<String> = Vec::new();
     for part in signature_header.split(',') {
@@ -36,7 +41,9 @@ pub fn verify_stripe_signature(secret: &str, body: &[u8], signature_header: &str
             _ => {}
         }
     }
-    let Some(ts) = timestamp else { return false; };
+    let Some(ts) = timestamp else {
+        return false;
+    };
     let now = chrono::Utc::now().timestamp();
     if (now - ts).abs() > tolerance_secs {
         return false;
@@ -121,7 +128,10 @@ mod tests {
         format!(
             "t={},v1={}",
             ts,
-            sig.as_ref().iter().map(|b| format!("{b:02x}")).collect::<String>()
+            sig.as_ref()
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>()
         )
     }
 
