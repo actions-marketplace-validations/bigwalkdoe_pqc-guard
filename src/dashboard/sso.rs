@@ -489,6 +489,8 @@ mod tests {
             sso_states: Arc::new(Mutex::new(std::collections::HashMap::new())),
             webhook_url: None,
             audit_log: None,
+            github_token: None,
+            github_base_url: None,
             rate: Arc::new(Mutex::new((0, Instant::now()))),
         }
     }

@@ -20,6 +20,10 @@ struct Cli {
     token_file: Option<String>,
     #[arg(long)]
     audit_log: Option<String>,
+    #[arg(long, env = "PQC_GITHUB_TOKEN")]
+    github_token: Option<String>,
+    #[arg(long, env = "PQC_GITHUB_BASE_URL")]
+    github_base_url: Option<String>,
 }
 
 #[tokio::main]
@@ -71,6 +75,8 @@ async fn main() {
         sso_states: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
         webhook_url: cli.webhook_url,
         audit_log: cli.audit_log.clone(),
+        github_token: cli.github_token,
+        github_base_url: cli.github_base_url,
         rate: std::sync::Arc::new(std::sync::Mutex::new((0, std::time::Instant::now()))),
     };
     let app = dashboard::api::router(state);

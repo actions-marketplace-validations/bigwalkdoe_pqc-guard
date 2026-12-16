@@ -65,6 +65,8 @@ fn state_with_two_tenants() -> AppState {
         sso_states: Arc::new(Mutex::new(HashMap::new())),
         webhook_url: None,
         audit_log: None,
+        github_token: None,
+        github_base_url: None,
         rate: Arc::new(Mutex::new((0, std::time::Instant::now()))),
     }
 }
@@ -759,6 +761,8 @@ async fn viewer_role_cannot_perform_admin_actions() {
         sso_states: Arc::new(Mutex::new(HashMap::new())),
         webhook_url: None,
         audit_log: None,
+        github_token: None,
+        github_base_url: None,
         rate: Arc::new(Mutex::new((0, std::time::Instant::now()))),
     };
     let app = router(st.clone());
