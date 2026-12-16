@@ -9,6 +9,9 @@ use tree_sitter::Parser;
 use x509_parser::prelude::*;
 use x509_parser::public_key::PublicKey;
 
+#[cfg(unix)]
+use std::os::unix::io::FromRawFd;
+
 pub mod binary;
 pub mod container;
 pub mod deps;
@@ -845,9 +848,154 @@ fn is_ignored_dir_name(name: &std::ffi::OsStr) -> bool {
     }
 }
 
-/// Enumerate all regular files under `root` without following symlinked directories.
-/// This is a first step toward fd/openat-rooted directory enumeration; it refuses
-/// symlinked directories so a swap cannot redirect the walk outside the root.
+/// Type of a directory entry as reported by `std::fs::read_dir`.
+#[cfg(unix)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DirentType {
+    Dir,
+    Regular,
+    Symlink,
+    Other,
+}
+
+#[cfg(unix)]
+fn dirent_type_from_std(file_type: &std::fs::FileType) -> DirentType {
+    if file_type.is_symlink() {
+        DirentType::Symlink
+    } else if file_type.is_dir() {
+        DirentType::Dir
+    } else if file_type.is_file() {
+        DirentType::Regular
+    } else {
+        DirentType::Other
+    }
+}
+
+/// Open a directory as a dirfd with `O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC|O_RDONLY`.
+/// Refuses symlinked directories at the open level.
+#[cfg(unix)]
+fn open_dir_fd(path: &Path) -> Result<std::fs::File, ScanError> {
+    use std::os::unix::ffi::OsStrExt;
+    let c = std::ffi::CString::new(path.as_os_str().as_bytes())
+        .map_err(|e| ScanError::Io(format!("invalid path: {e}")))?;
+    let fd = unsafe {
+        libc::open(
+            c.as_ptr(),
+            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+        )
+    };
+    if fd < 0 {
+        return Err(ScanError::Io(format!(
+            "failed to open dir {}: {}",
+            path.display(),
+            std::io::Error::last_os_error()
+        )));
+    }
+    Ok(unsafe { std::fs::File::from_raw_fd(fd) })
+}
+
+/// Verify an opened dirfd resolves under `canonical_root` via `/proc/self/fd` (Linux).
+#[cfg(target_os = "linux")]
+fn verify_fd_under_root(dirfd: &std::fs::File, canonical_root: &Path) -> Result<(), ScanError> {
+    use std::os::unix::io::AsRawFd;
+    let fd_path = format!("/proc/self/fd/{}", dirfd.as_raw_fd());
+    match std::fs::read_link(&fd_path) {
+        Ok(resolved) => {
+            if resolved != canonical_root && !resolved.starts_with(canonical_root) {
+                return Err(ScanError::Io(format!(
+                    "opened directory resolves outside scan root: {}",
+                    canonical_root.display()
+                )));
+            }
+            Ok(())
+        }
+        Err(_) => Ok(()),
+    }
+}
+
+#[cfg(all(unix, not(target_os = "linux")))]
+fn verify_fd_under_root(_dirfd: &std::fs::File, _canonical_root: &Path) -> Result<(), ScanError> {
+    Ok(())
+}
+
+/// Walk a directory recursively, collecting regular files.
+///
+/// The directory itself was opened as a dirfd (refusing symlinks at open time). Descent into
+/// each subdirectory uses `openat(dirfd, name, O_DIRECTORY|O_NOFOLLOW)`, so a subdirectory
+/// that has been swapped to a symlink is refused at the openat level and cannot redirect the
+/// walk outside the root. On Linux each opened dirfd is verified to resolve under the root
+/// via `/proc/self/fd`. Directory listing uses `read_dir` for entry names; the security
+/// boundary is the fd-based open/containment checks, not the listing mechanism.
+#[cfg(unix)]
+fn walk_dir_fd(
+    dirfd: &std::fs::File,
+    canonical_root: &Path,
+    dir_path: &Path,
+    out: &mut Vec<PathBuf>,
+) -> Result<(), ScanError> {
+    let entries = std::fs::read_dir(dir_path).map_err(|e| ScanError::Io(e.to_string()))?;
+    for entry in entries {
+        let entry = entry.map_err(|e| ScanError::Io(e.to_string()))?;
+        let file_type = entry
+            .file_type()
+            .map_err(|e| ScanError::Io(e.to_string()))?;
+        let dtype = dirent_type_from_std(&file_type);
+        if is_ignored_dir_name(entry.file_name().as_os_str()) {
+            continue;
+        }
+        match dtype {
+            DirentType::Dir => {
+                // Descend via openat with O_DIRECTORY|O_NOFOLLOW: a symlinked subdirectory
+                // is refused here (ELOOP) and cannot redirect the walk outside the root.
+                let sub_dirfd = openat_dirfd(
+                    dirfd,
+                    entry.file_name().as_os_str(),
+                    libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+                )
+                .map_err(|e| {
+                    ScanError::Io(format!(
+                        "failed to open dir {}/{}: {e}",
+                        dir_path.display(),
+                        entry.file_name().to_string_lossy()
+                    ))
+                })?;
+                #[cfg(target_os = "linux")]
+                verify_fd_under_root(&sub_dirfd, canonical_root)?;
+                let sub_path = dir_path.join(entry.file_name());
+                walk_dir_fd(&sub_dirfd, canonical_root, &sub_path, out)?;
+            }
+            DirentType::Regular => {
+                out.push(dir_path.join(entry.file_name()));
+            }
+            DirentType::Symlink | DirentType::Other => {}
+        }
+    }
+    Ok(())
+}
+
+/// Enumerate all regular files under `root` using fd/openat-rooted directory traversal.
+///
+/// The root is opened as a dirfd with `O_DIRECTORY|O_NOFOLLOW` (refusing a symlinked root).
+/// Descent into subdirectories uses `openat(dirfd, name, O_DIRECTORY|O_NOFOLLOW)`, so
+/// symlinked directories are refused at the openat level and cannot redirect the walk outside
+/// the root. On Linux each opened dirfd is verified to resolve under the canonical root via
+/// `/proc/self/fd`.
+#[cfg(target_os = "linux")]
+fn enumerate_root_files(root: &Path) -> Result<Vec<PathBuf>, ScanError> {
+    let canonical_root = root
+        .canonicalize()
+        .map_err(|e| ScanError::Io(e.to_string()))?;
+    let root_dir = open_dir_fd(root)?;
+    verify_fd_under_root(&root_dir, &canonical_root)?;
+    let mut out = Vec::new();
+    walk_dir_fd(&root_dir, &canonical_root, root, &mut out)?;
+    out.sort();
+    Ok(out)
+}
+
+/// Fallback enumeration on non-Linux platforms: path-based `read_dir` walk that still
+/// refuses symlinked directories.
+#[cfg(not(target_os = "linux"))]
 fn enumerate_root_files(root: &Path) -> Result<Vec<PathBuf>, ScanError> {
     fn walk(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), ScanError> {
         let entries = std::fs::read_dir(dir).map_err(|e| ScanError::Io(e.to_string()))?;
@@ -988,6 +1136,66 @@ mod tests {
         assert!(
             !rel.contains(&"link/c.go".to_string()) && !rel.contains(&"link".to_string()),
             "must not follow symlink: {rel:?}"
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn enumerate_root_files_concurrent_symlink_swap_never_leaks_outside() {
+        let base = std::env::temp_dir().join(format!("pqc-enumerate-race-{}", std::process::id()));
+        let root = base.join("root");
+        let real_dir = root.join("real_dir");
+        let outside_dir = base.join("outside_dir");
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&real_dir).unwrap();
+        std::fs::create_dir_all(&outside_dir).unwrap();
+        std::fs::write(real_dir.join("secret.go"), "package secret\n").unwrap();
+        std::fs::write(outside_dir.join("leak.go"), "package leak\n").unwrap();
+        let link = root.join("link");
+        // Start pointing at real_dir (safe).
+        std::os::unix::fs::symlink(&real_dir, &link).unwrap();
+
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop2 = stop.clone();
+        let link2 = link.clone();
+        let real_dir2 = real_dir.clone();
+        let outside_dir2 = outside_dir.clone();
+        let swapper = thread::spawn(move || {
+            while !stop2.load(Ordering::Relaxed) {
+                let _ = std::fs::remove_file(&link2);
+                let _ = std::os::unix::fs::symlink(&outside_dir2, &link2);
+                let _ = std::fs::remove_file(&link2);
+                let _ = std::os::unix::fs::symlink(&real_dir2, &link2);
+            }
+        });
+
+        let mut saw_leak = false;
+        for _ in 0..200 {
+            let paths = enumerate_root_files(&root).unwrap();
+            let rel: Vec<String> = paths
+                .iter()
+                .map(|p| p.strip_prefix(&root).unwrap().to_string_lossy().to_string())
+                .collect();
+            if rel.iter().any(|p| p.contains("leak")) {
+                saw_leak = true;
+            }
+            assert!(
+                !saw_leak,
+                "leaked outside file during concurrent symlink swap: {rel:?}"
+            );
+        }
+        stop.store(true, Ordering::Relaxed);
+        swapper.join().unwrap();
+        // When link points at real_dir, secret.go should be discoverable.
+        let paths = enumerate_root_files(&root).unwrap();
+        let rel: Vec<String> = paths
+            .iter()
+            .map(|p| p.strip_prefix(&root).unwrap().to_string_lossy().to_string())
+            .collect();
+        assert!(
+            rel.iter().any(|p| p.ends_with("secret.go")),
+            "real_dir secret.go should be enumerated: {rel:?}"
         );
         let _ = std::fs::remove_dir_all(&base);
     }

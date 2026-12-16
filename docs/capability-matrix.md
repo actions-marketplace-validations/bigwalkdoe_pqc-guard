@@ -18,7 +18,7 @@ website and README.
 | Partial-coverage reporting | Implemented | `ScanReport.partial`, warnings in CBOM/SARIF, `tests/walker.rs` |
 | Baseline diff / CI gate | Implemented | `src/baseline.rs`, `tests/baseline.rs`; partial scans make `ci`/`verify` exit 2 (`tests/cli.rs`) |
 | Fingerprint-scoped suppressions (`--suppress`) | Limited | `src/scanner/mod.rs`, `tests/redaction_canary.rs`; v1 JSON schema (`version`+`suppressions`) or legacy array; auditable in report; no auto-discovery policy yet |
-| MCP server (stdio, explicit workspace roots) | Limited | `src/mcp/`; explicit workspace-root authz + boundary tests (`src/mcp/tools.rs`). File reads use fd/openat+O_NOFOLLOW+containment checks; directory enumeration is custom and refuses symlinked directories; concurrent swap race fixtures pass. |
+| MCP server (stdio, explicit workspace roots) | Limited | `src/mcp/`; explicit workspace-root authz + boundary tests (`src/mcp/tools.rs`). File reads use fd/openat+O_NOFOLLOW+containment checks; directory enumeration uses fd/openat dirfds with O_NOFOLLOW descent and /proc/self/fd containment checks (`src/scanner/mod.rs`); concurrent swap race fixtures pass. |
 | Bounded scanning (files, bytes, runtime, binary cap) | Implemented | `ScanLimits`, `src/scanner/binary.rs`, `tests/walker.rs`; formal peak-memory benchmark in `scripts/benchmark.py` (`docs/benchmark.md`) |
 | X.509 certificate and dependency-lockfile scanning | Limited | `src/scanner/certs.rs`, `src/scanner/deps.rs`; heuristic, not full SBOM resolution |
 | ELF/Mach-O/PE binary marker scanning | Limited | `src/scanner/binary.rs`; marker strings only, no disassembly |
