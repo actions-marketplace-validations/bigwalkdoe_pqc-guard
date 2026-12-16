@@ -1007,6 +1007,9 @@ async fn pr_remediation_create(
         .or(q.org)
         .unwrap_or_else(|| "default".to_string());
 
+    // Automated PR remediation is an Enterprise-tier feature.
+    billing::require_min_tier(&state, &org, billing::Tier::Enterprise)?;
+
     // Fail closed: GitHub credentials are required to open a real PR.
     let token = state
         .github_token
@@ -1517,6 +1520,52 @@ mod tests {
         assert_eq!(repos.len(), 1);
         assert_eq!(repos[0].org, "tenant-a");
         assert_eq!(repos[0].report_count, 1);
+    }
+
+    #[tokio::test]
+    async fn pr_remediation_create_requires_enterprise_tier() {
+        let app_state = state(Some("global"), true);
+        app_state.storage.set_org_tier("acme", "team").unwrap();
+        insert_tenant_report(&app_state, "acme", "svc", "a1").await;
+        let app = router(app_state);
+
+        let status = status_of(
+            app,
+            "POST",
+            "/api/repos/svc/pr-remediation?org=acme",
+            Some("global"),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "team tier must not open remediation PRs"
+        );
+    }
+
+    #[tokio::test]
+    async fn pr_remediation_create_allows_enterprise_tier() {
+        let app_state = state(Some("global"), true);
+        app_state
+            .storage
+            .set_org_tier("acme", "enterprise")
+            .unwrap();
+        insert_tenant_report(&app_state, "acme", "svc", "a1").await;
+        let app = router(app_state);
+
+        // Enterprise tier passes; without a GitHub token it degrades to 503.
+        let status = status_of(
+            app,
+            "POST",
+            "/api/repos/svc/pr-remediation?org=acme",
+            Some("global"),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::SERVICE_UNAVAILABLE,
+            "enterprise tier without github token degrades to 503"
+        );
     }
 
     #[tokio::test]
