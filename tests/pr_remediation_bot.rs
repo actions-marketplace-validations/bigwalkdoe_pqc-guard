@@ -421,6 +421,7 @@ async fn pr_remediation_creates_branch_commits_files_and_opens_pr() {
     );
 
     let state = app_state("ghp_tok", &base);
+    state.storage.set_org_tier("org-a", "enterprise").unwrap();
     ingest_report(
         &state,
         "org-a",
@@ -507,6 +508,7 @@ async fn pr_remediation_without_github_token_returns_503() {
         github_token: None,
         github_base_url: None,
     };
+    state.storage.set_org_tier("org-a", "enterprise").unwrap();
     let app = router(state);
     let (status, _) = send(
         app.clone(),
