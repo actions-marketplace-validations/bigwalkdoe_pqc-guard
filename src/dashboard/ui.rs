@@ -19,5 +19,19 @@ mod tests {
                 "favicon must not paint a background rect"
             );
         }
+        assert!(
+            HTML.contains("Plan comparison"),
+            "dashboard must expose the plan comparison panel"
+        );
+        for tier in ["Community", "Team", "Enterprise"] {
+            assert!(
+                HTML.contains(tier),
+                "comparison panel must list tier {tier}"
+            );
+        }
+        assert!(
+            HTML.contains("automated PR remediation"),
+            "comparison panel must claim automated PR remediation for Enterprise"
+        );
     }
 }
