@@ -27,6 +27,13 @@
   <button onclick="contactSales()" style="margin-left:1rem;">Enterprise (contact sales)</button>
 </div>
 
+<div class="card" id="tiercompare">
+  <h2>Plan comparison</h2>
+  <p class="muted" style="margin-top:0;">Enterprise claims: unlimited repos, air-gapped deployment, automated PR remediation, signed compliance packs, SAML SSO + RBAC, priority support.</p>
+  <table id="tiers"><thead><tr><th>Feature</th><th>Community</th><th>Team</th><th>Enterprise</th></tr></thead><tbody></tbody></table>
+  <p class="muted" style="margin-top:0.5rem;">Prices are per month. Enterprise is a custom quote — <a href="https://devtools-licensing.fly.dev/catalog/">view catalog</a> or <button onclick="contactSales()" style="background:none;border:none;color:#635bff;cursor:pointer;padding:0;font:inherit;">contact sales</button>.</p>
+</div>
+
 <div class="card">
   <h2>Repositories</h2>
   <table id="repos"><thead><tr><th>Repo</th><th>Health</th><th>Latest commit</th><th>Last scanned</th><th>Findings</th><th>Critical</th><th>Moderate</th><th>Reports</th></tr></thead><tbody></tbody></table>
@@ -141,6 +148,7 @@ async function loadRemediation() {
   el.innerHTML = items.map(i => `<div>${i.file_path}:${i.line_start} — ${i.primitive} → ${i.nist_replacement} (${i.recommended_crate_or_pkg})</div>`).join('') || 'No findings';
 }
 loadRepos();
+renderTierComparison();
 setInterval(loadOverview, 10000);
 setInterval(loadRepos, 10000);
 setInterval(loadTopFindings, 15000);
