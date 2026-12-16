@@ -15,7 +15,7 @@ use axum::{
 use base64::Engine;
 use serde::Deserialize;
 
-use crate::dashboard::{billing, paystack, sso, storage::Storage, stripe, ui};
+use crate::dashboard::{billing, compliance, paystack, sso, storage::Storage, stripe, ui};
 use crate::scanner::ScanReport;
 
 const AUTH_COOKIE: &str = "pqc_token";
@@ -117,7 +117,10 @@ fn token_is_valid(state: &AppState, token: &str) -> bool {
     state.storage.validate_tenant_token(token).is_some()
 }
 
-fn check_auth(state: &AppState, headers: &axum::http::HeaderMap) -> Result<(), StatusCode> {
+pub(crate) fn check_auth(
+    state: &AppState,
+    headers: &axum::http::HeaderMap,
+) -> Result<(), StatusCode> {
     if !state.auth_required {
         return Ok(());
     }
@@ -310,6 +313,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/reports", post(ingest))
         .route("/api/reports/batch", post(ingest_batch))
         .merge(billing::router())
+        .merge(compliance::router())
         .merge(sso::router())
         .merge(paystack::router())
         .merge(stripe::router())

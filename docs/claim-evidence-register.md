@@ -85,7 +85,7 @@ Last reviewed: 2026-12-16, scanner `0.6.1` (release commit 7a37897b; v0.6.1 rele
 | SOC 2 Type II | Not certified | no report; do not claim |
 | ISO 27001 | Not certified | no certificate; do not claim |
 | FIPS 203/204/205 validated module | Not certified | pqc-guard reports algorithms and links NIST guidance; it is not a validated cryptographic module |
-| FedRAMP / DORA / NIS2 compliance export | Planned | not implemented |
+| FedRAMP / DORA / NIS2 compliance export | Implemented | `src/dashboard/compliance.rs` maps findings to NIST/FedRAMP/DORA/NIS2 controls with compliant/at_risk/not_applicable status; HMAC-SHA256 signed evidence packs served at `/api/compliance/:framework/evidence-pack` and control catalogue at `/api/compliance/frameworks`; covered by `tests/compliance.rs` (10 tests) |
 | MSA, DPA, SLA, named security contact | Planned | templates not shipped; do not present as included |
 | Team/Enterprise pricing and trials | Planned | dashboard billing exists, but no published trial or contract terms |
 | Testimonial / customer outcome | Not claimed | no attributable customer quote; removed from landing copy |

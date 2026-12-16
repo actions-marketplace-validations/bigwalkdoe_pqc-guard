@@ -36,7 +36,7 @@ website and README.
 | Artifact-bound SPDX SBOM | Implemented | `scripts/bind-sbom.py`, `scripts/test_release_verification.py`; v0.6.1 SBOMs bind the archive SHA-256 (`docs/release-evidence-v0.6.1.md`) |
 | Version consistency | Implemented | `scripts/check-version-consistency.sh` in CI |
 | Automated PR remediation bot | Planned | not implemented |
-| Compliance export (NIST/FedRAMP/DORA/NIS2) | Planned | not implemented |
+| Compliance export (NIST/FedRAMP/DORA/NIS2) | Implemented | `src/dashboard/compliance.rs`; signed framework control assessments via `/api/compliance/:framework/evidence-pack`; 10 tests in `tests/compliance.rs` |
 | SOC 2 / ISO 27001 certification | Not certified | no audit report; not claimed |
 | 4-hour critical SLA | Planned | not contractually offered |
 | MSA / DPA | Planned | legal templates not shipped |

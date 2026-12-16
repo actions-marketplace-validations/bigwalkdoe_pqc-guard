@@ -47,9 +47,10 @@ pqc-guard turns a manual inventory into a reproducible record.
 - **Optional self-hosted dashboard.** Token-scoped tenant isolation, drift tracking and
   webhook alerts; OIDC SSO (GA).
 
-**Planned capabilities:** org-wide CBOM aggregation, compliance export (NIST/FedRAMP/DORA/NIS2),
-runtime and container scanning, automated PR remediation, SAML/RBAC, and commercial support.
-None of these are currently shipped or contractually offered.
+**Shipped in the optional dashboard:** NIST/FedRAMP/DORA/NIS2 compliance evidence packs and
+automated PR remediation templates. **Planned capabilities:** org-wide CBOM aggregation,
+runtime and container scanning, SAML/RBAC hardening, and commercial support. OIDC SSO and
+role-based access are experimental; none of these are contractually offered.
 
 ## Section 3 — How it works
 
@@ -76,7 +77,7 @@ None of these are currently shipped or contractually offered.
 | Air-gapped / VPC self-hosted packaging | Yes | Yes | Yes |
 | SAML SSO + RBAC | No | No | Yes |
 
-Roadmap (v0.7–v1.0): compliance evidence packs (NIST/FedRAMP/DORA/NIS2), automated PR remediation bot, runtime/container scanning, org-wide CBOM aggregation, published MSA/DPA/SLA templates.
+Roadmap (v0.7–v1.0): SAML/RBAC hardening, runtime/container scanning, org-wide CBOM aggregation, published MSA/DPA/SLA templates. Compliance evidence packs and automated PR remediation templates are already shipped in the optional dashboard.
 
 ## Section 5 — FAQ
 
