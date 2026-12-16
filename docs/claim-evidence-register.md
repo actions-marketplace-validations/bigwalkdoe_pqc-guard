@@ -7,7 +7,7 @@ and the pricing table must match this register.
 
 Status values: **Implemented**, **Limited**, **Experimental**, **Planned**, **Not certified**.
 
-Last reviewed: 2026-12-16, scanner `0.6.1` (main @1509c895; v0.6.1 release run 49651729559 in progress at review time).
+Last reviewed: 2026-12-16, scanner `0.6.1` (release commit 7a37897b; v0.6.1 release run 49655007794 success).
 
 ## Product and detection
 
@@ -31,8 +31,8 @@ Last reviewed: 2026-12-16, scanner `0.6.1` (main @1509c895; v0.6.1 release run 4
 | CycloneDX 1.6 CBOM | Implemented | `src/cbom/cyclonedx.rs`; schema pinned in `.github/schemas/`; `tests/cbom.rs` |
 | SARIF 2.1.0 | Implemented | `src/cbom/sarif.rs`; schema pinned in `.github/schemas/`; `tests/sarif.rs` |
 | Independent consumers can parse exports | Implemented | `scripts/independent_consumer.py` (sarif-tools, cyclonedx-python-lib) in CI |
-| Partial coverage is visible | Implemented | `ScanReport.partial`, warnings in CBOM metadata and SARIF invocations; `tests/walker.rs`, `tests/{cbom,sarif}.rs` |
-| Baseline diff and `ci --baseline` gate | Implemented | `src/baseline.rs`; `tests/baseline.rs` |
+| Partial coverage is visible | Implemented | `ScanReport.partial`, warnings in CBOM metadata and SARIF invocations; `ci`/`verify` exit 2 with an "inconclusive" error instead of passing on partial scans; `tests/walker.rs`, `tests/{cbom,sarif,cli}.rs` |
+| Baseline diff and `ci --baseline` gate | Implemented | `src/baseline.rs`; `tests/baseline.rs`; partial-coverage rejection in `tests/cli.rs` |
 | GitHub Action | Implemented | `action.yml`; pinned by full commit SHA in README |
 | GitLab CI integration | Planned | not implemented |
 
@@ -42,8 +42,8 @@ Last reviewed: 2026-12-16, scanner `0.6.1` (main @1509c895; v0.6.1 release run 4
 |---|---|---|
 | MCP server over stdio with scan + recipe tools | Implemented | `src/mcp/`; tool handlers exercised by `cargo test` |
 | Workspace-root allow-list | Implemented | `PQC_GUARD_WORKSPACE_ROOTS` is mandatory; traversal and symlink tests in `src/mcp/tools.rs` |
-| fd/openat-rooted file opens (TOCTOU mitigation) | Limited | Unix file reads use dirfd + component `openat(O_NOFOLLOW|O_CLOEXEC)`, fd metadata/inode checks and Linux `/proc/self/fd` containment (`src/scanner/mod.rs`, `src/scanner/binary.rs`); concurrent symlink-swap race fixtures pass (`tests/walker.rs`, `src/scanner/mod.rs` unit test). Directory enumeration still uses `ignore::WalkBuilder` (path-based). |
-| Bounded scan/output budgets | Limited | `ScanLimits`, `PQC_GUARD_MCP_MAX_OUTPUT_BYTES`; budgets enforced in walk/read paths; sparse/size-change/aggregate-budget/concurrency tests pass (`tests/walker.rs`). Crude RSS sanity check recorded (200-file scan, ~71MB max RSS, /usr/bin/time -v); no formal peak-heap/allocator benchmark. |
+| fd/openat-rooted file opens (TOCTOU mitigation) | Limited | Unix file reads use dirfd + component `openat(O_NOFOLLOW|O_CLOEXEC)`, fd metadata/inode checks and Linux `/proc/self/fd` containment (`src/scanner/mod.rs`, `src/scanner/binary.rs`); directory enumeration uses fd/openat dirfds with `openat(O_DIRECTORY|O_NOFOLLOW)` descent and `/proc/self/fd` containment verification (`src/scanner/mod.rs`); concurrent symlink-swap race fixtures pass (`tests/walker.rs`, `src/scanner/mod.rs` unit tests). Non-Linux falls back to path-based `read_dir`. |
+| Bounded scan/output budgets | Limited | `ScanLimits`, `PQC_GUARD_MCP_MAX_OUTPUT_BYTES`; budgets enforced in walk/read paths; sparse/size-change/aggregate-budget/concurrency tests pass (`tests/walker.rs`). Formal peak-memory benchmark added (`scripts/benchmark.py` records peak RSS via `/usr/bin/time -v`; results in `docs/benchmark-results.json`; 1,000-file corpus median peak RSS ~18 MiB). |
 | Migration recipes are NIST-informed guidance | Implemented | `playbooks/fips_203_mlkem.md`, `playbooks/fips_204_mldsa.md` |
 | "Verified NIST-compliant" or certified recipes | Not claimed | recipes are guidance, not a conformance certificate |
 | Auto-remediation / automated PR bot | Planned | not implemented |
@@ -58,7 +58,7 @@ Last reviewed: 2026-12-16, scanner `0.6.1` (main @1509c895; v0.6.1 release run 4
 | Per-tenant organization isolation | Implemented | `PQC_DASHBOARD_TENANTS`; tenant-scoped storage queries; storage/API integration tests in `tests/dashboard.rs` and `tests/dashboard_tenant_isolation.rs` |
 | Drift tracking, timeline, webhook alerts | Implemented | `src/dashboard/api.rs`, `src/dashboard/storage.rs` |
 | OIDC SSO | Implemented | `src/dashboard/sso.rs`; state nonce issuance/consumption/expiry tests |
-| SAML SSO | Limited | `src/dashboard/sso.rs` exposes SAML config/metadata/login/ACS/verify routes; ACS verifies XML signatures (XmlSec) against stored IdP cert; no full SP metadata/signing or production IdP conformance matrix |
+| SAML SSO | Limited | `src/dashboard/sso.rs` exposes SAML config/metadata/login/ACS/verify routes; ACS verifies XML signatures (XmlSec), consumes the one-time AuthnRequest nonce for org binding (RelayState is not trusted), validates audience and `NotOnOrAfter`, and issues a viewer-scoped dashboard token; covered by 11 unit tests including forged-nonce, wrong-audience and expired-assertion rejection; no full SP signing or production IdP conformance matrix |
 | RBAC and audit logging | Limited | per-tenant admin/viewer roles (`tenant_roles`/`require_admin`); append-only ingest audit file exists; no full RBAC policy model or audit UI |
 | Stripe checkout / tier lookup | Limited | `src/dashboard/billing.rs`; no Stripe webhook |
 | Paystack payments | Implemented | `src/dashboard/paystack.rs`; HMAC-SHA512 signature, amount/currency/status and tenant checks |
@@ -70,13 +70,13 @@ Last reviewed: 2026-12-16, scanner `0.6.1` (main @1509c895; v0.6.1 release run 4
 |---|---|---|
 | Immutable Action pinning | Implemented | every third-party `uses:` in `.github/workflows/*.yml` and `action.yml` has a 40-char SHA |
 | Build provenance attestations | Implemented | `actions/attest-build-provenance` in `release.yml` |
-| Provenance verified against expected identity before publish | Implemented | release job runs `gh attestation verify` with `--repo`, `--signer-workflow`, `--source-digest`, `--source-ref`. v0.6.0 tar.gz attestation verified manually (exit 0); v0.6.0 lacked `.release.json`/SBOM attestation assets expected by current hardened flow. v0.6.1 release run 49651729559 was triggered for head 1509c895 (status in-progress at review). |
-| SBOM tied to the exact release archive | Implemented | `scripts/bind-sbom.py`, `scripts/create-release-manifest.py`, `scripts/verify-release.py`; negative tests in `scripts/test_release_verification.py` |
+| Provenance verified against expected identity before publish | Implemented | release job runs `gh attestation verify` with `--repo`, `--signer-workflow`, `--source-digest`, `--source-ref`. v0.6.1 release run 49655007794 (tag commit 7a37897b) succeeded; all six assets (archive, SBOM, manifest for x86_64 and aarch64) independently verified with `gh attestation verify` exit 0, and `scripts/verify-release.py` passed for both targets. Full transcript: `docs/release-evidence-v0.6.1.md`. |
+| SBOM tied to the exact release archive | Implemented | `scripts/bind-sbom.py`, `scripts/create-release-manifest.py`, `scripts/verify-release.py`; negative tests in `scripts/test_release_verification.py`; v0.6.1 SBOMs contain 344 packages each and bind the archive SHA-256 (`docs/release-evidence-v0.6.1.md`) |
 | Tampered artifact fails | Implemented | `test_modified_artifact_fails_even_if_archive_is_rewritten`, `test_modified_artifact_fails_when_adjacent_sbom_is_rewritten` |
 | Version metadata consistency | Implemented | `scripts/check-version-consistency.sh` in CI and release gates |
 | Consumer verification instructions | Implemented | `docs/release-verification.md` |
 | CI schema/provenance checks green on main (commit e3f4aa5a) | Implemented | GitHub Actions CI run 49599678498 success (schema hash, release-verification tests, validator install, schema validation, invalid-fixture rejection, independent consumer); gitleaks failure on that commit was an intentional canary false positive, fixed by `.gitleaks.toml` allowlist |
-| Labelled detection corpus metrics (per-rule TP/FP/TN/FN) | Limited | `tests/corpus.rs` (versioned corpus v1, per-rule accounting), `docs/corpus-metrics-v1.json` (reproducible report: 39 TP / 0 FP / 10 TN / 0 FN on fixture corpus; not real-world precision/recall) |
+| Labelled detection corpus metrics (per-rule TP/FP/TN/FN) | Limited | `tests/corpus.rs` (versioned corpus v1, per-rule accounting), `docs/corpus-metrics-v1.json` (reproducible report: 54 TP / 0 FP / 13 TN / 0 FN across AST, secret, certificate and dependency rule families; not real-world precision/recall) |
 
 ## Certification, compliance and commercial terms
 
@@ -85,7 +85,7 @@ Last reviewed: 2026-12-16, scanner `0.6.1` (main @1509c895; v0.6.1 release run 4
 | SOC 2 Type II | Not certified | no report; do not claim |
 | ISO 27001 | Not certified | no certificate; do not claim |
 | FIPS 203/204/205 validated module | Not certified | pqc-guard reports algorithms and links NIST guidance; it is not a validated cryptographic module |
-| FedRAMP / DORA / NIS2 compliance export | Planned | not implemented |
+| FedRAMP / DORA / NIS2 compliance export | Implemented | `src/dashboard/compliance.rs` maps findings to NIST/FedRAMP/DORA/NIS2 controls with compliant/at_risk/not_applicable status; HMAC-SHA256 signed evidence packs served at `/api/compliance/:framework/evidence-pack` and control catalogue at `/api/compliance/frameworks`; covered by `tests/compliance.rs` (10 tests) |
 | MSA, DPA, SLA, named security contact | Planned | templates not shipped; do not present as included |
 | Team/Enterprise pricing and trials | Planned | dashboard billing exists, but no published trial or contract terms |
 | Testimonial / customer outcome | Not claimed | no attributable customer quote; removed from landing copy |

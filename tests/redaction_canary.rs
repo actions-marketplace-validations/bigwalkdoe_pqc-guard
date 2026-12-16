@@ -7,6 +7,11 @@ use pqc_guard::scanner::{ScanLimits, scan_directory_with_limits};
 
 const CANARY_AWS: &str = "AKIAIOSFODNN7EXAMPLE"; // matches AWS access key rule
 const CANARY_GH: &str = "ghp_012345678901234567890123456789012345"; // matches GitHub token rule
+const CANARY_PEM_KEY: &str = "CANARY_PRIVATE_KEY_MATERIAL_DO_NOT_LEAK";
+
+fn private_key_pem() -> String {
+    format!("-----BEGIN RSA PRIVATE KEY-----\n{CANARY_PEM_KEY}\n-----END RSA PRIVATE KEY-----\n")
+}
 
 fn assert_no_canary(haystack: &str, channel: &str) {
     assert!(
@@ -107,6 +112,22 @@ fn canary_secret_never_appears_in_mcp_scan_output() {
     assert!(out.contains("[REDACTED]"));
 
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn stripe_secret_is_detected_and_redacted_in_memory() {
+    // Committed files cannot carry a real stripe secret-key value (push protection), so build
+    // the value at runtime without the contiguous prefix appearing in source.
+    let secret = format!(
+        "{}live_{}",
+        "sk_", "51Nabcdefghijklmnopqrstuvwxyz1234567890"
+    );
+    let content = format!("stripe = \"{}\"\n", secret);
+    let findings = scan_secrets(std::path::Path::new("stripe.py"), &content);
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0].rule_id, "secret-stripe-key");
+    assert_eq!(findings[0].code_snippet, "[REDACTED]");
+    assert!(!findings[0].code_snippet.contains(&secret));
 }
 
 #[test]
@@ -221,5 +242,86 @@ fn suppression_file_supports_versioned_and_legacy_formats() {
         err.contains("unsupported suppression file version 2"),
         "{err}"
     );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn private_key_pem_is_scanned_for_secrets_and_redacted() {
+    let dir = std::env::temp_dir().join(format!("pqc-pem-key-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("private.pem"), private_key_pem()).unwrap();
+
+    let report = scan_directory_with_limits(&dir, ScanLimits::default()).unwrap();
+    let key_findings: Vec<_> = report
+        .findings
+        .iter()
+        .filter(|f| f.rule_id == "secret-private-key")
+        .collect();
+    assert_eq!(key_findings.len(), 1, "expected a private-key finding");
+    assert_eq!(key_findings[0].language, "secrets");
+    assert_eq!(key_findings[0].code_snippet, "[REDACTED]");
+    assert!(
+        !report
+            .findings
+            .iter()
+            .any(|f| f.file_path == "private.pem" && f.rule_id == "pqc-cert-classical"),
+        "a private key is not a certificate"
+    );
+
+    let json = serde_json::to_string_pretty(&report).unwrap();
+    let sarif = serde_json::to_string_pretty(&to_sarif(&report, "0.0.0-test")).unwrap();
+    let cbom = serde_json::to_string_pretty(&to_cbom(&report, timestamp_now())).unwrap();
+    for (name, output) in [("JSON", &json), ("SARIF", &sarif), ("CBOM", &cbom)] {
+        assert!(
+            !output.contains(CANARY_PEM_KEY),
+            "private key material leaked in {name}"
+        );
+    }
+    for warning in &report.warnings {
+        assert!(!warning.contains(CANARY_PEM_KEY), "{warning}");
+    }
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn certificate_and_private_key_bundle_reports_both_without_leaking_key() {
+    let dir = std::env::temp_dir().join(format!("pqc-pem-bundle-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let cert = fs::read_to_string("tests/fixtures/certs/rsa.pem").unwrap();
+    fs::write(
+        dir.join("bundle.pem"),
+        format!("{cert}\n{}", private_key_pem()),
+    )
+    .unwrap();
+
+    let report = scan_directory_with_limits(&dir, ScanLimits::default()).unwrap();
+    assert!(
+        report
+            .findings
+            .iter()
+            .any(|f| f.rule_id == "pqc-cert-classical"),
+        "expected the certificate finding"
+    );
+    assert!(
+        report
+            .findings
+            .iter()
+            .any(|f| f.rule_id == "secret-private-key"),
+        "expected the private-key finding"
+    );
+
+    let json = serde_json::to_string_pretty(&report).unwrap();
+    let sarif = serde_json::to_string_pretty(&to_sarif(&report, "0.0.0-test")).unwrap();
+    let cbom = serde_json::to_string_pretty(&to_cbom(&report, timestamp_now())).unwrap();
+    for (name, output) in [("JSON", &json), ("SARIF", &sarif), ("CBOM", &cbom)] {
+        assert!(
+            !output.contains(CANARY_PEM_KEY),
+            "private key material leaked in {name}"
+        );
+    }
+
     let _ = fs::remove_dir_all(&dir);
 }

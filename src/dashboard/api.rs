@@ -15,7 +15,9 @@ use axum::{
 use base64::Engine;
 use serde::Deserialize;
 
-use crate::dashboard::{billing, paystack, sso, storage::Storage, stripe, ui};
+use crate::dashboard::{
+    billing, compliance, github, paystack, remediation, sso, storage::Storage, stripe, ui,
+};
 use crate::scanner::ScanReport;
 
 const AUTH_COOKIE: &str = "pqc_token";
@@ -57,6 +59,11 @@ pub struct AppState {
     pub sso_states: Arc<StdMutex<HashMap<String, (String, Instant)>>>,
     pub webhook_url: Option<String>,
     pub audit_log: Option<String>,
+    /// Optional GitHub token used by the automated PR remediation bot to open real PRs.
+    /// When absent, remediation endpoints degrade gracefully (preview only / 503).
+    pub github_token: Option<String>,
+    /// GitHub API base URL used by the remediation bot (defaults to api.github.com).
+    pub github_base_url: Option<String>,
     pub rate: Arc<StdMutex<(u32, Instant)>>,
 }
 
@@ -117,7 +124,10 @@ fn token_is_valid(state: &AppState, token: &str) -> bool {
     state.storage.validate_tenant_token(token).is_some()
 }
 
-fn check_auth(state: &AppState, headers: &axum::http::HeaderMap) -> Result<(), StatusCode> {
+pub(crate) fn check_auth(
+    state: &AppState,
+    headers: &axum::http::HeaderMap,
+) -> Result<(), StatusCode> {
     if !state.auth_required {
         return Ok(());
     }
@@ -306,10 +316,15 @@ pub fn router(state: AppState) -> Router {
         .route("/api/repos/:repo/summary", get(repo_summary))
         .route("/api/repos/:repo/pr-template", get(pr_template))
         .route("/api/repos/:repo/pr-remediation", get(pr_remediation))
+        .route(
+            "/api/repos/:repo/pr-remediation",
+            post(pr_remediation_create),
+        )
         .route("/api/repos/:repo/workflow", get(workflow_template))
         .route("/api/reports", post(ingest))
         .route("/api/reports/batch", post(ingest_batch))
         .merge(billing::router())
+        .merge(compliance::router())
         .merge(sso::router())
         .merge(paystack::router())
         .merge(stripe::router())
@@ -978,6 +993,107 @@ async fn pr_remediation(
     })))
 }
 
+/// Automated PR remediation: actually create a branch, commit remediated files,
+/// and open a pull request on GitHub. Degrades to a 503 when no GitHub token is
+/// configured (fail-closed, no preview).
+async fn pr_remediation_create(
+    State(state): State<AppState>,
+    Path(repo): Path<String>,
+    Query(q): Query<OrgQuery>,
+    headers: axum::http::HeaderMap,
+) -> Result<Json<serde_json::Value>, StatusCode> {
+    check_auth(&state, &headers)?;
+    let org = authenticated_org(&state, &headers)?
+        .or(q.org)
+        .unwrap_or_else(|| "default".to_string());
+
+    // Automated PR remediation is an Enterprise-tier feature.
+    billing::require_min_tier(&state, &org, billing::Tier::Enterprise)?;
+
+    // Fail closed: GitHub credentials are required to open a real PR.
+    let token = state
+        .github_token
+        .clone()
+        .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+    let base_url = state
+        .github_base_url
+        .clone()
+        .unwrap_or_else(|| "https://api.github.com".to_string());
+
+    let reports = state
+        .storage
+        .list_reports(&org, &repo)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let latest = reports.first().ok_or(StatusCode::NOT_FOUND)?;
+    let current = latest.report.findings.len();
+    let baseline = reports.get(1).map(|r| r.report.findings.len()).unwrap_or(0);
+
+    let client = github::GitHubClient::new(&base_url, &token, &org, &repo)
+        .map_err(|_| StatusCode::BAD_GATEWAY)?;
+    let branch = format!("pqc-bot/{}-remediation", repo);
+
+    // Create the remediation branch from the default branch (`main`).
+    client
+        .create_branch(&branch, "main")
+        .await
+        .map_err(|_| StatusCode::BAD_GATEWAY)?;
+
+    // Remediate each affected file found in the latest scan.
+    let items = state
+        .storage
+        .remediation_plan(&org, &repo)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    for item in &items {
+        let language = remediation::language_of(&item.file_path);
+        let (content, _sha) = match client.get_file(&item.file_path, &branch).await {
+            Ok(c) => c,
+            // A file we cannot read cannot be remediated; skip it.
+            Err(_) => continue,
+        };
+        let Some(transformed) = remediation::apply_remediation(
+            language,
+            &content,
+            &item.primitive,
+            &item.nist_replacement,
+            &item.recommended_crate_or_pkg,
+        ) else {
+            continue;
+        };
+        client
+            .commit_file(&item.file_path, &transformed.content, &branch, None)
+            .await
+            .map_err(|_| StatusCode::BAD_GATEWAY)?;
+    }
+
+    let title = format!("pqc-guard: remediate quantum-vulnerable crypto in {}", repo);
+    let mut body = build_pr_remediation_body(&repo, current, baseline);
+    if !items.is_empty() {
+        body.push_str("\n## Files remediated\n");
+        for it in &items {
+            body.push_str(&format!(
+                "- {}: {} → {}\n",
+                it.file_path, it.primitive, it.nist_replacement
+            ));
+        }
+    }
+    body.push_str("\n---\nGenerated by the pqc-guard automated remediation bot.\n");
+
+    let pr = client
+        .create_pull_request(&title, &body, &branch, "main")
+        .await
+        .map_err(|_| StatusCode::BAD_GATEWAY)?;
+
+    Ok(Json(serde_json::json!({
+        "html_url": pr.html_url,
+        "number": pr.number,
+        "branch": branch,
+        "title": title,
+        "body": body,
+        "current_findings": current,
+        "baseline_findings": baseline,
+    })))
+}
+
 async fn repo_summary(
     State(state): State<AppState>,
     Path(repo): Path<String>,
@@ -1170,6 +1286,8 @@ mod tests {
             sso_states: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
             webhook_url: None,
             audit_log: None,
+            github_token: None,
+            github_base_url: None,
             rate: Arc::new(std::sync::Mutex::new((0, std::time::Instant::now()))),
         }
     }
@@ -1402,6 +1520,52 @@ mod tests {
         assert_eq!(repos.len(), 1);
         assert_eq!(repos[0].org, "tenant-a");
         assert_eq!(repos[0].report_count, 1);
+    }
+
+    #[tokio::test]
+    async fn pr_remediation_create_requires_enterprise_tier() {
+        let app_state = state(Some("global"), true);
+        app_state.storage.set_org_tier("acme", "team").unwrap();
+        insert_tenant_report(&app_state, "acme", "svc", "a1").await;
+        let app = router(app_state);
+
+        let status = status_of(
+            app,
+            "POST",
+            "/api/repos/svc/pr-remediation?org=acme",
+            Some("global"),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "team tier must not open remediation PRs"
+        );
+    }
+
+    #[tokio::test]
+    async fn pr_remediation_create_allows_enterprise_tier() {
+        let app_state = state(Some("global"), true);
+        app_state
+            .storage
+            .set_org_tier("acme", "enterprise")
+            .unwrap();
+        insert_tenant_report(&app_state, "acme", "svc", "a1").await;
+        let app = router(app_state);
+
+        // Enterprise tier passes; without a GitHub token it degrades to 503.
+        let status = status_of(
+            app,
+            "POST",
+            "/api/repos/svc/pr-remediation?org=acme",
+            Some("global"),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::SERVICE_UNAVAILABLE,
+            "enterprise tier without github token degrades to 503"
+        );
     }
 
     #[tokio::test]

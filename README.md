@@ -133,7 +133,7 @@ pqc-guard ci . --baseline pqc-baseline.json
 ### GitHub Action
 
 ```yaml
-- uses: bigwalkdoe/pqc-guard@30a38a38f5ba2b48c1f63827666512e4859f7168 # v0.6.1
+- uses: bigwalkdoe/pqc-guard@7a37897b39ddbbc3716e7d0c16e079bf191577e9 # v0.6.1
   with:
     path: .
     baseline: .github/pqc-baseline.json

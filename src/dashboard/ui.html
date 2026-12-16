@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 4 L26 8 V16 C26 22 21 27 16 29 C11 27 6 22 6 16 V8 Z' fill='none' stroke='%2358a6ff' stroke-width='2'/%3E%3Ctext x='16' y='20' text-anchor='middle' font-family='monospace' font-size='12' font-weight='700' fill='%2358a6ff'%3EP%3C/text%3E%3C/svg%3E">
 <title>pqc-guard dashboard</title>
 <style>
   body { font-family: system-ui, sans-serif; margin: 2rem; color: #222; }
@@ -24,6 +25,13 @@
   <label style="margin-left:1rem;">Tier: <span id="tier">community</span></label>
   <a href="https://devtools-licensing.fly.dev/catalog/" style="margin-left:1rem;display:inline-block;background:#635bff;color:#fff;text-decoration:none;padding:.45rem .9rem;border-radius:8px;font-weight:600;">Buy license</a>
   <button onclick="contactSales()" style="margin-left:1rem;">Enterprise (contact sales)</button>
+</div>
+
+<div class="card" id="tiercompare">
+  <h2>Plan comparison</h2>
+  <p class="muted" style="margin-top:0;">Enterprise claims: unlimited repos, air-gapped deployment, automated PR remediation, signed compliance packs, SAML SSO + RBAC, priority support.</p>
+  <table id="tiers"><thead><tr><th>Feature</th><th>Community</th><th>Team</th><th>Enterprise</th></tr></thead><tbody></tbody></table>
+  <p class="muted" style="margin-top:0.5rem;">Prices are per month. Enterprise is a custom quote — <a href="https://devtools-licensing.fly.dev/catalog/">view catalog</a> or <button onclick="contactSales()" style="background:none;border:none;color:#635bff;cursor:pointer;padding:0;font:inherit;">contact sales</button>.</p>
 </div>
 
 <div class="card">
@@ -140,6 +148,7 @@ async function loadRemediation() {
   el.innerHTML = items.map(i => `<div>${i.file_path}:${i.line_start} — ${i.primitive} → ${i.nist_replacement} (${i.recommended_crate_or_pkg})</div>`).join('') || 'No findings';
 }
 loadRepos();
+renderTierComparison();
 setInterval(loadOverview, 10000);
 setInterval(loadRepos, 10000);
 setInterval(loadTopFindings, 15000);

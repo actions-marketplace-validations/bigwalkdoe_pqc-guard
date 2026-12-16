@@ -46,7 +46,7 @@ done
 
 ## Gaps / follow-ups
 
-- No forced-protocol matrix (TLS 1.2 vs 1.3 vs hybrid offer) yet; tool uses default `openssl s_client` negotiation.
+- The forced-protocol matrix below covers TLS 1.2 vs 1.3 for Google and Cloudflare only.
 - No PQ-only endpoint tested (none configured). Hybrid PQ observed (X25519MLKEM768) on Google/Cloudflare.
 - Key-exchange group parsing was hardened to recognize `Peer Temp Key` / `Negotiated TLS1.3 group` formats (github.com case fixed; now reports X25519 negotiated, not indeterminate).
 - This does not prove endpoint PQ capability or policy, only the observed negotiated session.
