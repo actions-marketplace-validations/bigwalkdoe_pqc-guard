@@ -17,7 +17,7 @@
 
 ## Scan flow
 
-1. `scan_directory(root)` walks with `ignore::WalkBuilder` (standard filters + ignored dirs), collects supported files.
+1. `scan_directory(root)` enumerates regular files with a custom recursive walk (standard filters + ignored dirs), and refuses symlinked directories, then collects supported files.
 2. Each file is parsed with the matching tree-sitter grammar; queries in `rules/*.scm` capture vulnerable calls.
 3. `engine.rs` builds `CryptoFinding` with a UUIDv5 id and a line-insensitive fingerprint, then sorts by `(file_path, line_start, rule_id)`.
 4. `ScanReport` aggregates findings, warnings, and counts.

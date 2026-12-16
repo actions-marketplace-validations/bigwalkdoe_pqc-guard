@@ -2,7 +2,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use ignore::WalkBuilder;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use tree_sitter::Parser;
@@ -150,18 +149,19 @@ pub fn scan_directory_with_limits(
     let mut cert_files: Vec<PathBuf> = Vec::new();
     let mut dep_files: Vec<PathBuf> = Vec::new();
     let mut binary_files: Vec<PathBuf> = Vec::new();
-    let mut discovered = 0usize;
     let mut discovered_bytes = 0u64;
     let mut files_scanned = 0usize;
     let mut files_skipped = 0usize;
 
-    let walker = WalkBuilder::new(root)
-        .standard_filters(true)
-        .follow_links(false)
-        .filter_entry(|entry| entry.depth() == 0 || !is_ignored_dir(entry))
-        .build();
+    let paths = match enumerate_root_files(root) {
+        Ok(paths) => paths,
+        Err(error) => {
+            warnings.push(error.to_string());
+            Vec::new()
+        }
+    };
 
-    for entry in walker {
+    for (idx, path) in paths.into_iter().enumerate() {
         if Instant::now() >= deadline {
             warnings.push(format!(
                 "scan stopped after {:?}: runtime budget reached",
@@ -170,56 +170,42 @@ pub fn scan_directory_with_limits(
             partial = true;
             break;
         }
-        match entry {
-            Ok(entry) => {
-                let is_file = entry
-                    .file_type()
-                    .map(|kind| kind.is_file())
-                    .unwrap_or(false);
-                if !is_file {
-                    continue;
-                }
-                let len = entry.metadata().map(|meta| meta.len()).unwrap_or(0);
-                if discovered >= limits.max_files {
-                    warnings.push(format!(
-                        "scan stopped after {} files: file budget reached",
-                        limits.max_files
-                    ));
-                    partial = true;
-                    break;
-                }
-                if discovered_bytes.saturating_add(len) > limits.max_total_bytes {
-                    warnings.push(format!(
-                        "scan stopped after {} bytes: aggregate byte budget reached",
-                        discovered_bytes
-                    ));
-                    partial = true;
-                    break;
-                }
-                discovered += 1;
-                discovered_bytes = discovered_bytes.saturating_add(len);
-                let path = entry.into_path();
-                if Language::from_path(&path).is_some() {
-                    files.push(path);
-                } else if is_cert_file(&path) {
-                    cert_files.push(path);
-                } else if crate::scanner::deps::is_dep_file(&path) {
-                    dep_files.push(path);
-                } else if crate::scanner::binary::is_binary(&path) {
-                    binary_files.push(path);
-                } else if len <= MAX_FILE_SIZE {
-                    text_files.push(path);
-                } else {
-                    warnings.push(format!(
-                        "{}: skipped ({} bytes exceeds {} byte text scan limit; unsupported file type)",
-                        relative_path(root, &path),
-                        len,
-                        MAX_FILE_SIZE
-                    ));
-                    files_skipped += 1;
-                }
-            }
-            Err(error) => warnings.push(error.to_string()),
+        let len = fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0);
+        if idx >= limits.max_files {
+            warnings.push(format!(
+                "scan stopped after {} files: file budget reached",
+                limits.max_files
+            ));
+            partial = true;
+            break;
+        }
+        if discovered_bytes.saturating_add(len) > limits.max_total_bytes {
+            warnings.push(format!(
+                "scan stopped after {} bytes: aggregate byte budget reached",
+                discovered_bytes
+            ));
+            partial = true;
+            break;
+        }
+        discovered_bytes = discovered_bytes.saturating_add(len);
+        if Language::from_path(&path).is_some() {
+            files.push(path);
+        } else if is_cert_file(&path) {
+            cert_files.push(path);
+        } else if crate::scanner::deps::is_dep_file(&path) {
+            dep_files.push(path);
+        } else if crate::scanner::binary::is_binary(&path) {
+            binary_files.push(path);
+        } else if len <= MAX_FILE_SIZE {
+            text_files.push(path);
+        } else {
+            warnings.push(format!(
+                "{}: skipped ({} bytes exceeds {} byte text scan limit; unsupported file type)",
+                relative_path(root, &path),
+                len,
+                MAX_FILE_SIZE
+            ));
+            files_skipped += 1;
         }
     }
     files.sort();
@@ -847,15 +833,43 @@ fn is_cert_file(path: &Path) -> bool {
     )
 }
 
-fn is_ignored_dir(entry: &ignore::DirEntry) -> bool {
-    let is_dir = entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false);
-    if !is_dir {
-        return false;
-    }
-    match entry.file_name().to_str() {
+fn is_ignored_dir_name(name: &std::ffi::OsStr) -> bool {
+    match name.to_str() {
         Some(name) => IGNORED_DIRS.contains(&name),
         None => false,
     }
+}
+
+/// Enumerate all regular files under `root` without following symlinked directories.
+/// This is a first step toward fd/openat-rooted directory enumeration; it refuses
+/// symlinked directories so a swap cannot redirect the walk outside the root.
+fn enumerate_root_files(root: &Path) -> Result<Vec<PathBuf>, ScanError> {
+    fn walk(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), ScanError> {
+        let entries = std::fs::read_dir(dir).map_err(|e| ScanError::Io(e.to_string()))?;
+        for entry in entries {
+            let entry = entry.map_err(|e| ScanError::Io(e.to_string()))?;
+            let file_type = entry
+                .file_type()
+                .map_err(|e| ScanError::Io(e.to_string()))?;
+            if file_type.is_symlink() {
+                continue;
+            }
+            if file_type.is_dir() {
+                if is_ignored_dir_name(&entry.file_name()) {
+                    continue;
+                }
+                walk(&entry.path(), out)?;
+            } else if file_type.is_file() {
+                out.push(entry.path());
+            }
+        }
+        Ok(())
+    }
+
+    let mut out = Vec::new();
+    walk(root, &mut out)?;
+    out.sort();
+    Ok(out)
 }
 
 fn relative_path(root: &Path, path: &Path) -> String {
@@ -940,5 +954,36 @@ mod tests {
         swapper.join().unwrap();
         let _ = std::fs::remove_dir_all(&root);
         let _ = std::fs::remove_dir_all(&outside);
+    }
+
+    #[test]
+    fn enumerate_root_files_returns_regular_files_without_following_symlinks() {
+        let base = std::env::temp_dir().join(format!("pqc-enumerate-{}", std::process::id()));
+        let root = base.join("root");
+        let outside = base.join("outside");
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(root.join("a.go"), "package a\n").unwrap();
+        std::fs::create_dir_all(root.join("sub")).unwrap();
+        std::fs::write(root.join("sub").join("b.go"), "package b\n").unwrap();
+        std::fs::write(outside.join("c.go"), "package c\n").unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("link")).unwrap();
+
+        let paths = enumerate_root_files(&root).unwrap();
+        let rel: Vec<String> = paths
+            .iter()
+            .map(|p| p.strip_prefix(&root).unwrap().to_string_lossy().to_string())
+            .collect();
+        assert!(rel.contains(&"a.go".to_string()), "missing a.go: {rel:?}");
+        assert!(
+            rel.contains(&"sub/b.go".to_string()),
+            "missing sub/b.go: {rel:?}"
+        );
+        assert!(
+            !rel.contains(&"link/c.go".to_string()) && !rel.contains(&"link".to_string()),
+            "must not follow symlink: {rel:?}"
+        );
+        let _ = std::fs::remove_dir_all(&base);
     }
 }
