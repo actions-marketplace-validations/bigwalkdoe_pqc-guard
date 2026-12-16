@@ -247,17 +247,21 @@ pub async fn saml_acs(
     State(state): State<AppState>,
     Form(body): Form<SamlAcsBody>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
-    let org = body.relay_state.as_deref().unwrap_or("default");
-    let cfg = state
-        .storage
-        .get_saml_config(org)
-        .map_err(|_| StatusCode::NOT_FOUND)?;
-    // decode base64
+    // Decode the assertion before deciding which tenant it belongs to. RelayState is not
+    // trusted for authorization: the organization is taken from the one-time request nonce
+    // recorded when the AuthnRequest was issued.
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(body.saml_response.trim())
         .map_err(|_| StatusCode::BAD_REQUEST)?;
     let xml = String::from_utf8(bytes).map_err(|_| StatusCode::BAD_REQUEST)?;
-    // verify signature
+    let in_response_to = extract_in_response_to(&xml).ok_or(StatusCode::UNAUTHORIZED)?;
+    let org = consume_saml_state(&state, &in_response_to)?;
+    let cfg = state
+        .storage
+        .get_saml_config(&org)
+        .map_err(|_| StatusCode::NOT_FOUND)?;
+
+    // Verify the XML signature against the configured IdP certificate.
     let cert_der = openssl::x509::X509::from_pem(cfg.certificate.as_bytes())
         .and_then(|c| c.to_der())
         .map_err(|_| StatusCode::BAD_REQUEST)?;
@@ -268,11 +272,20 @@ pub async fn saml_acs(
         samael::crypto::ReduceMode::ValidateAndMark,
     )
     .map_err(|_| StatusCode::UNAUTHORIZED)?;
-    // extract NameID (simple)
-    let subject = extract_name_id(&xml).unwrap_or_else(|| "unknown".to_string());
-    Ok(Json(
-        serde_json::json!({"status": "ok", "org": org, "subject": subject}),
-    ))
+
+    // Audience, expiry and subject are authorization conditions beyond signature validity.
+    let subject = validate_saml_assertion(&xml, &cfg.sp_entity_id, chrono::Utc::now())
+        .map_err(|_| StatusCode::UNAUTHORIZED)?;
+    let token = issue_session_token(&state, &org)?;
+
+    Ok(Json(serde_json::json!({
+        "status": "ok",
+        "org": org,
+        "subject": subject,
+        "token": token,
+        "token_type": "bearer",
+        "role": "viewer",
+    })))
 }
 
 fn extract_name_id(xml: &str) -> Option<String> {
@@ -281,6 +294,92 @@ fn extract_name_id(xml: &str) -> Option<String> {
     let content_start = tag_end + 1;
     let content_end = xml[content_start..].find("</saml:NameID>")? + content_start;
     Some(xml[content_start..content_end].trim().to_string())
+}
+
+/// Reason a SAML assertion failed validation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum SamlValidationError {
+    #[error("assertion audience does not match the service provider entity id")]
+    AudienceMismatch,
+    #[error("assertion conditions have expired")]
+    Expired,
+    #[error("assertion has no NameID subject")]
+    MissingNameId,
+}
+
+/// Extract the `InResponseTo` reference from a SAML assertion.
+fn extract_in_response_to(xml: &str) -> Option<String> {
+    let marker = "InResponseTo=\"";
+    let start = xml.find(marker)? + marker.len();
+    let rest = &xml[start..];
+    let end = rest.find('"')?;
+    Some(rest[..end].to_string())
+}
+
+/// Validate audience, expiry and subject of a signed SAML assertion.
+///
+/// Signature verification is performed separately by `saml_acs`; these checks are the
+/// additional authorization conditions that prevent a validly signed assertion issued for
+/// another service provider, or an expired assertion, from being accepted.
+fn validate_saml_assertion(
+    xml: &str,
+    sp_entity_id: &str,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<String, SamlValidationError> {
+    let audience = xml
+        .find("<saml:Audience>")
+        .and_then(|start| {
+            let from = start + "<saml:Audience>".len();
+            xml[from..]
+                .find("</saml:Audience>")
+                .map(|end| xml[from..from + end].trim().to_string())
+        })
+        .ok_or(SamlValidationError::AudienceMismatch)?;
+    if audience != sp_entity_id {
+        return Err(SamlValidationError::AudienceMismatch);
+    }
+
+    if let Some(expiry) = xml
+        .find("NotOnOrAfter=\"")
+        .and_then(|start| {
+            let from = start + "NotOnOrAfter=\"".len();
+            xml[from..].find('"').map(|end| &xml[from..from + end])
+        })
+        .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
+    {
+        if now >= expiry.with_timezone(&chrono::Utc) {
+            return Err(SamlValidationError::Expired);
+        }
+    }
+
+    extract_name_id(xml).ok_or(SamlValidationError::MissingNameId)
+}
+
+/// Consume the one-time SAML request nonce and return its bound organization.
+fn consume_saml_state(state: &AppState, in_response_to: &str) -> Result<String, StatusCode> {
+    consume_state(state, in_response_to).ok_or(StatusCode::UNAUTHORIZED)
+}
+
+/// Issue a dashboard session token for a federated user. Federated sessions are always
+/// viewers; privilege escalation must go through an explicit admin route.
+fn issue_session_token(state: &AppState, org: &str) -> Result<String, StatusCode> {
+    state
+        .storage
+        .issue_tenant_token(org, "viewer")
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
+}
+
+/// Build a SAML AuthnRequest carrying a one-time state nonce.
+fn build_authn_request(
+    id: &str,
+    issue_instant: &str,
+    destination: &str,
+    acs_url: &str,
+    issuer: &str,
+) -> String {
+    format!(
+        r#"<samlp:AuthnRequest xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" ID="{id}" Version="2.0" IssueInstant="{issue_instant}" Destination="{destination}" AssertionConsumerServiceURL="{acs_url}"><saml:Issuer>{issuer}</saml:Issuer></samlp:AuthnRequest>"#
+    )
 }
 
 pub async fn saml_login(
@@ -292,11 +391,16 @@ pub async fn saml_login(
         .storage
         .get_saml_config(org)
         .map_err(|_| StatusCode::NOT_FOUND)?;
-    let id = format!("_{}", uuid::Uuid::new_v4());
+    // The AuthnRequest ID doubles as the one-time state nonce. ACS consumes it to bind the
+    // response to this login attempt and to the organization that initiated it.
+    let id = issue_state(&state, org);
     let now = chrono::Utc::now().to_rfc3339();
-    let authn = format!(
-        r#"<samlp:AuthnRequest xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" ID="{}" Version="2.0" IssueInstant="{}" Destination="{}" AssertionConsumerServiceURL="{}"><saml:Issuer>{}</saml:Issuer></samlp:AuthnRequest>"#,
-        id, now, cfg.idp_sso_url, cfg.sp_entity_id, cfg.sp_entity_id
+    let authn = build_authn_request(
+        &id,
+        &now,
+        &cfg.idp_sso_url,
+        &cfg.sp_entity_id,
+        &cfg.sp_entity_id,
     );
     // deflate + base64
     use flate2::Compression;
@@ -311,7 +415,7 @@ pub async fn saml_login(
         "{}?SAMLRequest={}&RelayState={}",
         cfg.idp_sso_url,
         urlencoding(&encoded),
-        org
+        urlencoding(&id)
     );
     Ok(axum::response::Redirect::temporary(&url))
 }
@@ -416,5 +520,116 @@ mod tests {
             *issued = Instant::now() - STATE_TTL - Duration::from_secs(1);
         }
         assert_eq!(consume_state(&state, &nonce), None);
+    }
+
+    fn assertion_xml(audience: &str, expiry: &str, name_id: Option<&str>) -> String {
+        let name = name_id
+            .map(|n| format!("<saml:NameID>{n}</saml:NameID>"))
+            .unwrap_or_default();
+        format!(
+            r#"<saml:Assertion xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion"><saml:Subject>{name}<saml:SubjectConfirmationData InResponseTo="nonce-1"/></saml:Subject><saml:Conditions NotOnOrAfter="{expiry}"/><saml:AudienceRestriction><saml:Audience>{audience}</saml:Audience></saml:AudienceRestriction></saml:Assertion>"#
+        )
+    }
+
+    fn now() -> chrono::DateTime<chrono::Utc> {
+        chrono::DateTime::parse_from_rfc3339("2026-06-01T00:00:00Z")
+            .unwrap()
+            .with_timezone(&chrono::Utc)
+    }
+
+    #[test]
+    fn saml_assertion_with_matching_audience_and_future_expiry_is_valid() {
+        let xml = assertion_xml(
+            "https://sp.example.com",
+            "2026-06-01T00:10:00Z",
+            Some("alice@example.com"),
+        );
+        assert_eq!(
+            validate_saml_assertion(&xml, "https://sp.example.com", now()),
+            Ok("alice@example.com".to_string())
+        );
+    }
+
+    #[test]
+    fn saml_assertion_rejects_wrong_audience() {
+        let xml = assertion_xml(
+            "https://attacker.example.com",
+            "2026-06-01T00:10:00Z",
+            Some("alice@example.com"),
+        );
+        assert_eq!(
+            validate_saml_assertion(&xml, "https://sp.example.com", now()),
+            Err(SamlValidationError::AudienceMismatch)
+        );
+    }
+
+    #[test]
+    fn saml_assertion_rejects_expired_conditions() {
+        let xml = assertion_xml(
+            "https://sp.example.com",
+            "2026-05-31T23:59:59Z",
+            Some("alice@example.com"),
+        );
+        assert_eq!(
+            validate_saml_assertion(&xml, "https://sp.example.com", now()),
+            Err(SamlValidationError::Expired)
+        );
+    }
+
+    #[test]
+    fn saml_assertion_rejects_missing_name_id() {
+        let xml = assertion_xml("https://sp.example.com", "2026-06-01T00:10:00Z", None);
+        assert_eq!(
+            validate_saml_assertion(&xml, "https://sp.example.com", now()),
+            Err(SamlValidationError::MissingNameId)
+        );
+    }
+
+    #[test]
+    fn saml_in_response_to_is_extracted() {
+        let xml = assertion_xml(
+            "https://sp.example.com",
+            "2026-06-01T00:10:00Z",
+            Some("alice@example.com"),
+        );
+        assert_eq!(extract_in_response_to(&xml), Some("nonce-1".to_string()));
+        assert_eq!(extract_in_response_to("<xml/>"), None);
+    }
+
+    #[test]
+    fn saml_acs_state_is_one_time_and_org_bound() {
+        let state = app_state();
+        let nonce = issue_state(&state, "tenant-a");
+        assert_eq!(
+            consume_saml_state(&state, &nonce),
+            Ok("tenant-a".to_string())
+        );
+        assert!(consume_saml_state(&state, &nonce).is_err());
+        assert!(consume_saml_state(&state, "forged-nonce").is_err());
+    }
+
+    #[test]
+    fn saml_session_token_is_org_bound_with_viewer_role() {
+        let state = app_state();
+        let token = issue_session_token(&state, "tenant-a").unwrap();
+        assert_eq!(
+            state.storage.validate_tenant_token(&token),
+            Some(("tenant-a".to_string(), "viewer".to_string()))
+        );
+    }
+
+    #[test]
+    fn saml_authn_request_carries_state_nonce() {
+        let xml = build_authn_request(
+            "nonce-1",
+            "2026-06-01T00:00:00Z",
+            "https://idp.example.com/sso",
+            "https://sp.example.com/acs",
+            "https://sp.example.com",
+        );
+        assert!(xml.contains("ID=\"nonce-1\""));
+        assert!(xml.contains("Destination=\"https://idp.example.com/sso\""));
+        assert!(xml.contains("AssertionConsumerServiceURL=\"https://sp.example.com/acs\""));
+        assert!(xml.contains("<saml:Issuer>https://sp.example.com</saml:Issuer>"));
     }
 }
