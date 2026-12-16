@@ -73,12 +73,19 @@ fn hex_decode(input: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// Maximum accepted webhook body size. Bounding the payload prevents unbounded allocation
+/// during JSON parsing of an attacker-controlled request.
+const MAX_WEBHOOK_BYTES: usize = 64 * 1024;
+
 /// Stripe webhook handler.
 pub async fn handle_webhook(
     State(state): State<AppState>,
     headers: HeaderMap,
     body: String,
 ) -> StatusCode {
+    if body.len() > MAX_WEBHOOK_BYTES {
+        return StatusCode::PAYLOAD_TOO_LARGE;
+    }
     let Ok(secret) = std::env::var("STRIPE_WEBHOOK_SECRET") else {
         return StatusCode::SERVICE_UNAVAILABLE;
     };
