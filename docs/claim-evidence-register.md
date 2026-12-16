@@ -58,7 +58,7 @@ Last reviewed: 2026-12-16, scanner `0.6.1` (release commit 7a37897b; v0.6.1 rele
 | Per-tenant organization isolation | Implemented | `PQC_DASHBOARD_TENANTS`; tenant-scoped storage queries; storage/API integration tests in `tests/dashboard.rs` and `tests/dashboard_tenant_isolation.rs` |
 | Drift tracking, timeline, webhook alerts | Implemented | `src/dashboard/api.rs`, `src/dashboard/storage.rs` |
 | OIDC SSO | Implemented | `src/dashboard/sso.rs`; state nonce issuance/consumption/expiry tests |
-| SAML SSO | Limited | `src/dashboard/sso.rs` exposes SAML config/metadata/login/ACS/verify routes; ACS verifies XML signatures (XmlSec) against stored IdP cert; no full SP metadata/signing or production IdP conformance matrix |
+| SAML SSO | Limited | `src/dashboard/sso.rs` exposes SAML config/metadata/login/ACS/verify routes; ACS verifies XML signatures (XmlSec), consumes the one-time AuthnRequest nonce for org binding (RelayState is not trusted), validates audience and `NotOnOrAfter`, and issues a viewer-scoped dashboard token; covered by 11 unit tests including forged-nonce, wrong-audience and expired-assertion rejection; no full SP signing or production IdP conformance matrix |
 | RBAC and audit logging | Limited | per-tenant admin/viewer roles (`tenant_roles`/`require_admin`); append-only ingest audit file exists; no full RBAC policy model or audit UI |
 | Stripe checkout / tier lookup | Limited | `src/dashboard/billing.rs`; no Stripe webhook |
 | Paystack payments | Implemented | `src/dashboard/paystack.rs`; HMAC-SHA512 signature, amount/currency/status and tenant checks |

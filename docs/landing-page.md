@@ -49,8 +49,10 @@ pqc-guard turns a manual inventory into a reproducible record.
 
 **Shipped in the optional dashboard:** NIST/FedRAMP/DORA/NIS2 compliance evidence packs and
 automated PR remediation templates. **Planned capabilities:** org-wide CBOM aggregation,
-runtime and container scanning, SAML/RBAC hardening, and commercial support. OIDC SSO and
-role-based access are experimental; none of these are contractually offered.
+runtime and container scanning, SAML/RBAC conformance testing, and commercial support. SAML
+assertions are signature-checked, audience/expiry-checked and bound to a one-time login nonce;
+federated sessions are viewer-scoped. Full IdP conformance is not claimed and none of these are
+contractually offered.
 
 ## Section 3 — How it works
 
@@ -77,7 +79,7 @@ role-based access are experimental; none of these are contractually offered.
 | Air-gapped / VPC self-hosted packaging | Yes | Yes | Yes |
 | SAML SSO + RBAC | No | No | Yes |
 
-Roadmap (v0.7–v1.0): SAML/RBAC hardening, runtime/container scanning, org-wide CBOM aggregation, published MSA/DPA/SLA templates. Compliance evidence packs and automated PR remediation templates are already shipped in the optional dashboard.
+Roadmap (v0.7–v1.0): SAML IdP conformance matrix, runtime/container scanning, org-wide CBOM aggregation, published MSA/DPA/SLA templates. Compliance evidence packs, automated PR remediation templates and nonce-bound, audience-checked SAML login are already shipped in the optional dashboard.
 
 ## Section 5 — FAQ
 

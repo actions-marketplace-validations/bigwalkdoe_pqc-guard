@@ -27,7 +27,7 @@ website and README.
 | Per-tenant token isolation | Implemented | `PQC_DASHBOARD_TENANTS`, route-by-route tests in `src/dashboard/api.rs` |
 | Multi-tenant dashboard UI | Experimental | `src/dashboard/ui.rs`; token-scoped, org overview, compliance export, role-based access (admin/viewer) |
 | OIDC SSO | Implemented | `src/dashboard/sso.rs`; state nonce issue/consume/expiry tests |
-| SAML SSO | Limited | `src/dashboard/sso.rs`; ACS verifies XML signatures (XmlSec) against stored IdP cert; no full SP metadata/signing or IdP conformance matrix |
+| SAML SSO | Limited | `src/dashboard/sso.rs`; ACS verifies XML signatures (XmlSec), enforces one-time request nonce, audience and expiry checks, and issues a viewer-scoped session token; no full SP signing or IdP conformance matrix |
 | Stripe checkout and tier lookup | Limited | `src/dashboard/billing.rs`; no Stripe webhook, tier changes are admin-driven |
 | Paystack initialize/verify/signed webhook | Implemented | `src/dashboard/paystack.rs`, signature/amount/tenant tests |
 | Drift alerts and audit log | Implemented | `src/dashboard/api.rs`; optional webhook URL and append-only audit file |
