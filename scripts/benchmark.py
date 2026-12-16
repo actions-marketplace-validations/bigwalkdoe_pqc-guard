@@ -12,6 +12,8 @@ import argparse
 import json
 import os
 import platform
+import re
+import shutil
 import statistics
 import subprocess
 import tempfile
@@ -44,6 +46,34 @@ def scanner_version(binary: str) -> str:
     return subprocess.check_output([binary, "--version"], text=True).strip()
 
 
+def parse_peak_rss_kib(stderr_text: str) -> int | None:
+    """Parse Maximum resident set size (kB) from /usr/bin/time -v output."""
+    match = re.search(
+        r"Maximum resident set size \(kbytes\):\s*(\d+)", stderr_text
+    )
+    return int(match.group(1)) if match else None
+
+
+def run_with_peak_rss(
+    binary: str, args: list[str]
+) -> tuple[float, int | None]:
+    """Run the binary once under /usr/bin/time -v, returning (wall seconds, peak RSS kib)."""
+    time_bin = shutil.which("time")
+    if time_bin is None:
+        raise RuntimeError("/usr/bin/time is required for peak-RSS measurement")
+    start = time.perf_counter()
+    result = subprocess.run(
+        [time_bin, "-v", binary, *args],
+        check=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    elapsed = time.perf_counter() - start
+    peak_rss = parse_peak_rss_kib(result.stderr)
+    return elapsed, peak_rss
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", default="./target/release/pqc-guard")
@@ -60,15 +90,15 @@ def main() -> int:
         output = Path(tempfile.gettempdir()) / "pqc-guard-bench.json"
 
         timings: list[float] = []
+        peak_rss_kibs: list[int] = []
         for _ in range(args.runs):
-            start = time.perf_counter()
-            subprocess.run(
-                [binary, "scan", str(root), "--format", "json", "--output", str(output)],
-                check=True,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
+            elapsed, peak_rss = run_with_peak_rss(
+                binary,
+                ["scan", str(root), "--format", "json", "--output", str(output)],
             )
-            timings.append(time.perf_counter() - start)
+            timings.append(elapsed)
+            if peak_rss is not None:
+                peak_rss_kibs.append(peak_rss)
 
         result = {
             "binary": binary,
@@ -91,6 +121,12 @@ def main() -> int:
                 "median": statistics.median(timings),
                 "max": max(timings),
                 "all": timings,
+            },
+            "peak_rss_kib": {
+                "min": min(peak_rss_kibs),
+                "median": statistics.median(peak_rss_kibs),
+                "max": max(peak_rss_kibs),
+                "all": peak_rss_kibs,
             },
         }
         rendered = json.dumps(result, indent=2)
