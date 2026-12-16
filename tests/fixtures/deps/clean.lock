@@ -1,0 +1,14 @@
+# Cargo.lock with no classical-crypto dependencies (negative)
+version = 3
+
+[[package]]
+name = "serde"
+version = "1.0.0"
+
+[[package]]
+name = "tokio"
+version = "1.0.0"
+
+[[package]]
+name = "anyhow"
+version = "1.0.0"

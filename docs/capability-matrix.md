@@ -11,7 +11,7 @@ website and README.
 | Claim | Status | Evidence |
 |---|---|---|
 | AST scanning for Go, Python, Rust, Java, C++ (5 source languages) | Implemented | `src/scanner/engine.rs`, `tests/{go,python,rust,java,cpp}_rules.rs` |
-| Labelled precision/recall corpus | Implemented | `tests/corpus.rs` (per-rule TP/FP/TN/FN; corpus v1, scanner version in output) |
+| Labelled precision/recall corpus | Implemented | `tests/corpus.rs` (per-rule TP/FP/TN/FN; corpus v1, scanner version in output; covers AST, secret, certificate and dependency rule families) |
 | Secret scanning (9 rules, redacted) | Implemented | `src/scanner/secrets.rs`, `tests/secret_leakage.rs`; PEM certificate/key files are also scanned for secrets and redacted (`tests/redaction_canary.rs`) |
 | CycloneDX 1.6 CBOM export | Implemented | `src/cbom/cyclonedx.rs`, `tests/cbom.rs`, pinned schema + independent consumer in CI |
 | SARIF 2.1.0 export | Implemented | `src/cbom/sarif.rs`, `tests/sarif.rs`, pinned schema + independent consumer in CI |

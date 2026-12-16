@@ -13,19 +13,48 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
+use pqc_guard::scanner::cert_file_findings;
+use pqc_guard::scanner::deps::scan_dep_file;
 use pqc_guard::scanner::engine::{Language, scan_source};
 use pqc_guard::scanner::rules::CryptoFinding;
+use pqc_guard::scanner::secrets::scan_secrets;
 
 const CORPUS_VERSION: &str = "1";
 
-fn scan(lang: Language, path: &Path) -> Vec<CryptoFinding> {
-    let src = fs::read_to_string(path).unwrap();
-    scan_source(lang, &path.display().to_string(), &src).unwrap()
+/// How a fixture directory should be scanned.
+enum ScanKind {
+    /// AST scan with `scan_source` (source-language fixtures).
+    Source(Language),
+    /// Secret rules over file text (`scan_secrets`).
+    Secrets,
+    /// Certificate scan (`scan_cert_file`).
+    Cert,
+    /// Dependency-lockfile scan (`scan_dep_file`).
+    Dep,
+}
+
+/// Scan a single fixture using the scanner appropriate to its directory.
+/// Source and secret fixtures are read as text; certificate and dependency fixtures are read
+/// by their own scanners (which handle binary DER certificates and lockfile text).
+fn scan(kind: &ScanKind, root: &Path, path: &Path) -> Result<Vec<CryptoFinding>, String> {
+    match kind {
+        ScanKind::Source(language) => {
+            let src = fs::read_to_string(path).map_err(|e| e.to_string())?;
+            scan_source(*language, &path.display().to_string(), &src).map_err(|e| e.to_string())
+        }
+        ScanKind::Secrets => {
+            let src = fs::read_to_string(path).map_err(|e| e.to_string())?;
+            Ok(scan_secrets(path, &src))
+        }
+        ScanKind::Cert => Ok(cert_file_findings(root, path)),
+        ScanKind::Dep => Ok(scan_dep_file(root, path)),
+    }
 }
 
 /// Ground truth for one fixture: expected finding count per rule id.
 fn expected_rules(dir: &str, name: &str) -> &'static [(&'static str, usize)] {
     match (dir, name) {
+        // Source-language AST fixtures.
         ("go", "vulnerable.go") => &[
             ("pqc-dsa-keygen", 1),
             ("pqc-ecdh-keygen", 2),
@@ -66,7 +95,38 @@ fn expected_rules(dir: &str, name: &str) -> &'static [(&'static str, usize)] {
             ("pqc-sha1", 1),
         ],
         ("cpp", "vulnerable.cpp") => &[("pqc-rsa-keygen", 1), ("pqc-sha1", 1)],
+        // Secret-rule fixtures.
+        ("secrets", "vulnerable.txt") => &[
+            ("secret-aws-access-key", 1),
+            ("secret-aws-secret-key", 1),
+            ("secret-github-token", 1),
+            ("secret-generic-api-key", 1),
+            ("secret-private-key", 1),
+            ("secret-jwt", 1),
+            ("secret-password", 1),
+            ("secret-slack-token", 1),
+        ],
+        // Certificate fixtures.
+        ("certs", "rsa.pem") => &[("pqc-cert-classical", 1)],
+        ("certs", "ec.pem") => &[("pqc-cert-classical", 1)],
+        ("certs", "rsa.der") => &[("pqc-cert-classical", 1)],
+        // Dependency-lockfile fixtures.
+        ("deps", "Cargo.lock") => &[("pqc-dep-classical", 4)],
         _ => &[],
+    }
+}
+
+fn kind_for(dir: &str) -> ScanKind {
+    match dir {
+        "go" => ScanKind::Source(Language::Go),
+        "python" => ScanKind::Source(Language::Python),
+        "rust" => ScanKind::Source(Language::Rust),
+        "java" => ScanKind::Source(Language::Java),
+        "cpp" => ScanKind::Source(Language::Cpp),
+        "secrets" => ScanKind::Secrets,
+        "certs" => ScanKind::Cert,
+        "deps" => ScanKind::Dep,
+        _ => ScanKind::Source(Language::Go), // unreachable for registered dirs
     }
 }
 
@@ -104,8 +164,9 @@ impl Metrics {
     }
 }
 
-fn check(lang: Language, dir: &str) -> Metrics {
+fn check(dir: &str) -> Metrics {
     let base = Path::new("tests/fixtures").join(dir);
+    let kind = kind_for(dir);
     let mut metrics = Metrics::default();
 
     for entry in fs::read_dir(&base).unwrap().flatten() {
@@ -114,7 +175,8 @@ fn check(lang: Language, dir: &str) -> Metrics {
             continue;
         }
         let name = path.file_name().unwrap().to_string_lossy().to_string();
-        let findings = scan(lang, &path);
+        let findings = scan(&kind, &base, &path)
+            .unwrap_or_else(|error| panic!("scan failed for {dir}/{name}: {error}"));
         let expected = expected_rules(dir, &name);
 
         if expected.is_empty() {
@@ -186,40 +248,51 @@ fn check(lang: Language, dir: &str) -> Metrics {
 
 #[test]
 fn go_corpus_precision_recall() {
-    check(Language::Go, "go");
+    check("go");
 }
 
 #[test]
 fn python_corpus_precision_recall() {
-    check(Language::Python, "python");
+    check("python");
 }
 
 #[test]
 fn rust_corpus_precision_recall() {
-    check(Language::Rust, "rust");
+    check("rust");
 }
 
 #[test]
 fn java_corpus_precision_recall() {
-    check(Language::Java, "java");
+    check("java");
 }
 
 #[test]
 fn cpp_corpus_precision_recall() {
-    check(Language::Cpp, "cpp");
+    check("cpp");
+}
+
+#[test]
+fn secrets_corpus_precision_recall() {
+    check("secrets");
+}
+
+#[test]
+fn certs_corpus_precision_recall() {
+    check("certs");
+}
+
+#[test]
+fn deps_corpus_precision_recall() {
+    check("deps");
 }
 
 #[test]
 fn aggregate_corpus_precision_recall() {
     let mut total = Metrics::default();
-    for (lang, dir) in [
-        (Language::Go, "go"),
-        (Language::Python, "python"),
-        (Language::Rust, "rust"),
-        (Language::Java, "java"),
-        (Language::Cpp, "cpp"),
+    for dir in [
+        "go", "python", "rust", "java", "cpp", "secrets", "certs", "deps",
     ] {
-        let metrics = check(lang, dir);
+        let metrics = check(dir);
         total.tp += metrics.tp;
         total.fp += metrics.fp;
         total.tn += metrics.tn;

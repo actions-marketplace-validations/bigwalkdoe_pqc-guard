@@ -1,22 +1,31 @@
 {
   "corpus_version": "1",
-  "scanner_version": "0.6.0",
+  "scanner_version": "0.6.1",
   "generated_by": "cargo test --test corpus -- --nocapture",
   "evaluation_unit": "labelled finding occurrence (positive fixtures); negative fixture file (TN)",
   "aggregate": {
-    "tp": 39,
+    "tp": 54,
     "fp": 0,
-    "tn": 10,
+    "tn": 13,
     "fn": 0,
     "precision": 1.0,
     "recall": 1.0
   },
-  "by_language": {
+  "by_rule_family": {
+    "ast": {"tp": 39, "fp": 0, "fn": 0},
+    "secret": {"tp": 8, "fp": 0, "fn": 0},
+    "certificate": {"tp": 3, "fp": 0, "fn": 0},
+    "dependency": {"tp": 4, "fp": 0, "fn": 0}
+  },
+  "by_dir": {
     "go": {"tp": 11, "fp": 0, "tn": 2, "fn": 0, "precision": 1.0, "recall": 1.0},
     "python": {"tp": 10, "fp": 0, "tn": 2, "fn": 0, "precision": 1.0, "recall": 1.0},
     "rust": {"tp": 12, "fp": 0, "tn": 2, "fn": 0, "precision": 1.0, "recall": 1.0},
     "java": {"tp": 4, "fp": 0, "tn": 2, "fn": 0, "precision": 1.0, "recall": 1.0},
-    "cpp": {"tp": 2, "fp": 0, "tn": 2, "fn": 0, "precision": 1.0, "recall": 1.0}
+    "cpp": {"tp": 2, "fp": 0, "tn": 2, "fn": 0, "precision": 1.0, "recall": 1.0},
+    "secrets": {"tp": 8, "fp": 0, "tn": 2, "fn": 0, "precision": 1.0, "recall": 1.0},
+    "certs": {"tp": 3, "fp": 0, "tn": 0, "fn": 0, "precision": 1.0, "recall": 1.0},
+    "deps": {"tp": 4, "fp": 0, "tn": 1, "fn": 0, "precision": 1.0, "recall": 1.0}
   },
   "by_rule": {
     "pqc-dh-keygen": {"tp": 1, "fp": 0, "fn": 0},
@@ -30,11 +39,22 @@
     "pqc-rsa-keygen": {"tp": 6, "fp": 0, "fn": 0},
     "pqc-rsa-sign": {"tp": 2, "fp": 0, "fn": 0},
     "pqc-sha1": {"tp": 5, "fp": 0, "fn": 0},
-    "pqc-tls-classical": {"tp": 3, "fp": 0, "fn": 0}
+    "pqc-tls-classical": {"tp": 3, "fp": 0, "fn": 0},
+    "pqc-cert-classical": {"tp": 3, "fp": 0, "fn": 0},
+    "pqc-dep-classical": {"tp": 4, "fp": 0, "fn": 0},
+    "secret-aws-access-key": {"tp": 1, "fp": 0, "fn": 0},
+    "secret-aws-secret-key": {"tp": 1, "fp": 0, "fn": 0},
+    "secret-generic-api-key": {"tp": 1, "fp": 0, "fn": 0},
+    "secret-github-token": {"tp": 1, "fp": 0, "fn": 0},
+    "secret-jwt": {"tp": 1, "fp": 0, "fn": 0},
+    "secret-password": {"tp": 1, "fp": 0, "fn": 0},
+    "secret-private-key": {"tp": 1, "fp": 0, "fn": 0},
+    "secret-slack-token": {"tp": 1, "fp": 0, "fn": 0}
   },
   "notes": [
     "Metrics are limited to the labelled fixture corpus; not a claim of real-world precision/recall.",
     "Java/C++ fixtures cover a subset of rules applicable in those languages.",
-    "Negative fixtures (clean/decoys) exist per language; TN counted per negative fixture file."
+    "Negative fixtures (clean/decoys) exist per language and rule family; TN counted per negative fixture file.",
+    "Secret, certificate and dependency rule families now have the same per-rule TP/FP/TN/FN accounting as the AST rules."
   ]
 }

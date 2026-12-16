@@ -76,7 +76,7 @@ Last reviewed: 2026-12-16, scanner `0.6.1` (release commit 7a37897b; v0.6.1 rele
 | Version metadata consistency | Implemented | `scripts/check-version-consistency.sh` in CI and release gates |
 | Consumer verification instructions | Implemented | `docs/release-verification.md` |
 | CI schema/provenance checks green on main (commit e3f4aa5a) | Implemented | GitHub Actions CI run 49599678498 success (schema hash, release-verification tests, validator install, schema validation, invalid-fixture rejection, independent consumer); gitleaks failure on that commit was an intentional canary false positive, fixed by `.gitleaks.toml` allowlist |
-| Labelled detection corpus metrics (per-rule TP/FP/TN/FN) | Limited | `tests/corpus.rs` (versioned corpus v1, per-rule accounting), `docs/corpus-metrics-v1.json` (reproducible report: 39 TP / 0 FP / 10 TN / 0 FN on fixture corpus; not real-world precision/recall) |
+| Labelled detection corpus metrics (per-rule TP/FP/TN/FN) | Limited | `tests/corpus.rs` (versioned corpus v1, per-rule accounting), `docs/corpus-metrics-v1.json` (reproducible report: 54 TP / 0 FP / 13 TN / 0 FN across AST, secret, certificate and dependency rule families; not real-world precision/recall) |
 
 ## Certification, compliance and commercial terms
 
