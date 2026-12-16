@@ -763,6 +763,11 @@ fn scan_cert_file(root: &Path, path: &Path) -> FileOutcome {
     }
 }
 
+/// Public wrapper used by the labelled corpus to extract certificate findings.
+pub fn cert_file_findings(root: &Path, path: &Path) -> Vec<CryptoFinding> {
+    scan_cert_file(root, path).findings
+}
+
 fn cert_finding(rel_path: &str, cert: &X509Certificate) -> Option<CryptoFinding> {
     let spki = cert.public_key();
     let oid = spki.algorithm.algorithm.to_string();

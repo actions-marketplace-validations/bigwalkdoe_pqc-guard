@@ -115,6 +115,22 @@ fn canary_secret_never_appears_in_mcp_scan_output() {
 }
 
 #[test]
+fn stripe_secret_is_detected_and_redacted_in_memory() {
+    // Committed files cannot carry a real stripe secret-key value (push protection), so build
+    // the value at runtime without the contiguous prefix appearing in source.
+    let secret = format!(
+        "{}live_{}",
+        "sk_", "51Nabcdefghijklmnopqrstuvwxyz1234567890"
+    );
+    let content = format!("stripe = \"{}\"\n", secret);
+    let findings = scan_secrets(std::path::Path::new("stripe.py"), &content);
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0].rule_id, "secret-stripe-key");
+    assert_eq!(findings[0].code_snippet, "[REDACTED]");
+    assert!(!findings[0].code_snippet.contains(&secret));
+}
+
+#[test]
 fn benign_lookalikes_do_not_create_secret_findings() {
     // Too short / not matching real patterns.
     let content = "key = \"AKIA123\"\nname = \"ghp_short\"\npassword = \"\"\n";
