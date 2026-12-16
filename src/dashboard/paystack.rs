@@ -141,12 +141,19 @@ pub(crate) fn verify_paystack_signature(secret: &str, body: &[u8], signature: &s
     hmac::verify(&key, body, &expected).is_ok()
 }
 
+/// Maximum accepted webhook body size. Bounding the payload prevents unbounded allocation
+/// during JSON parsing of an attacker-controlled request.
+const MAX_WEBHOOK_BYTES: usize = 64 * 1024;
+
 /// Paystack webhook handler.
 pub async fn handle_webhook(
     State(state): State<AppState>,
     headers: HeaderMap,
     body: String,
 ) -> StatusCode {
+    if body.len() > MAX_WEBHOOK_BYTES {
+        return StatusCode::PAYLOAD_TOO_LARGE;
+    }
     let Ok(secret) = std::env::var("PAYSTACK_SECRET_KEY") else {
         // Fail closed: no signing secret configured, so no webhook can be trusted.
         return StatusCode::SERVICE_UNAVAILABLE;
