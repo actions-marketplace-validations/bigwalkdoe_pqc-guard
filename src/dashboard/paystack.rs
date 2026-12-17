@@ -77,7 +77,7 @@ pub async fn initialize_transaction(
         StatusCode::GONE,
         Json(serde_json::json!({
             "error": "in-app purchases disabled",
-            "purchase_url": "https://devtools-licensing.fly.dev/catalog/"
+            "purchase_url": "https://arcvanti-devtools.fly.dev/catalog/"
         })),
     )
 }
