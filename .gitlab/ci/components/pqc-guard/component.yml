@@ -1,0 +1,191 @@
+spec:
+  inputs:
+    path:
+      description: Directory to scan, relative to the workspace.
+      type: string
+      default: "."
+    baseline:
+      description: JSON report from `pqc-guard scan --format json`. When set, only new fingerprints fail the job.
+      type: string
+      default: ""
+    fail-on:
+      description: Gate threshold when no baseline is set (never, critical, or any).
+      type: string
+      default: "critical"
+      options:
+        - never
+        - critical
+        - any
+    min-severity:
+      description: Minimum severity for the SARIF report and the no-baseline gate (all or critical).
+      type: string
+      default: "all"
+      options:
+        - all
+        - critical
+    sarif-file:
+      description: Output path for the SARIF file.
+      type: string
+      default: "pqc-guard.sarif"
+    version:
+      description: Release version to download (e.g. v0.7.0), or latest. Falls back to building from source if unavailable.
+      type: string
+      default: "latest"
+    upload-artifact:
+      description: Upload the SARIF file as a job artifact.
+      type: boolean
+      default: true
+    artifact-name:
+      description: Name of the uploaded artifact.
+      type: string
+      default: "pqc-guard-sarif"
+  outputs:
+    sarif-file:
+      description: Path of the generated SARIF file.
+      value: "$[[ inputs.sarif-file ]]"
+    bin:
+      description: Path of the pqc-guard binary used.
+      value: "$[[ steps.install.outputs.bin ]]"
+
+---
+# pqc-guard GitLab CI Component
+# Usage in .gitlab-ci.yml:
+#   include:
+#     - component: $CI_SERVER_FQDN/bigwalkdoe/pqc-guard/.gitlab/ci/components/pqc-guard@0.7.0
+#   or local:
+#     - local: .gitlab/ci/components/pqc-guard/component.yml
+#
+#   pqc-guard:
+#     stage: test
+#     inputs:
+#       baseline: "pqc-baseline.json"
+#       fail-on: "critical"
+
+spec:
+  inputs:
+    path:
+      description: Directory to scan, relative to the workspace.
+      type: string
+      default: "."
+    baseline:
+      description: JSON report from `pqc-guard scan --format json`. When set, only new fingerprints fail the job.
+      type: string
+      default: ""
+    fail-on:
+      description: Gate threshold when no baseline is set (never, critical, or any).
+      type: string
+      default: "critical"
+      options:
+        - never
+        - critical
+        - any
+    min-severity:
+      description: Minimum severity for the SARIF report and the no-baseline gate (all or critical).
+      type: string
+      default: "all"
+      options:
+        - all
+        - critical
+    sarif-file:
+      description: Output path for the SARIF file.
+      type: string
+      default: "pqc-guard.sarif"
+    version:
+      description: Release version to download (e.g. v0.7.0), or latest. Falls back to building from source if unavailable.
+      type: string
+      default: "latest"
+    upload-artifact:
+      description: Upload the SARIF file as a job artifact.
+      type: boolean
+      default: true
+    artifact-name:
+      description: Name of the uploaded artifact.
+      type: string
+      default: "pqc-guard-sarif"
+  outputs:
+    sarif-file:
+      description: Path of the generated SARIF file.
+      value: "$[[ inputs.sarif-file ]]"
+    bin:
+      description: Path of the pqc-guard binary used.
+      value: "$[[ steps.install.outputs.bin ]]"
+
+pqc-guard:
+  stage: test
+  image: registry.gitlab.com/gitlab-org/ci-cd/docker:latest
+  before_script:
+    - apk add --no-cache curl tar sha256sum ca-certificates
+  script:
+    - |
+      set -euo pipefail
+      arch="$(uname -m)"
+      case "$arch" in
+        x86_64) target="x86_64-unknown-linux-gnu" ;;
+        aarch64) target="aarch64-unknown-linux-gnu" ;;
+        *) target="" ;;
+      esac
+
+      bin=""
+      tmp="${TMPDIR:-/tmp}"
+      if [ -n "$target" ]; then
+        mkdir -p "$CI_PROJECT_DIR/.pqc-guard/dist"
+        if [ "$VERSION" = "latest" ]; then
+          base="https://github.com/bigwalkdoe/pqc-guard/releases/latest/download"
+        else
+          base="https://github.com/bigwalkdoe/pqc-guard/releases/download/${VERSION}"
+        fi
+        asset="pqc-guard-${target}.tar.gz"
+        if curl -fsSL "${base}/${asset}" -o "${tmp}/${asset}" \
+           && curl -fsSL "${base}/${asset}.sha256" -o "${tmp}/${asset}.sha256" \
+           && (cd "$tmp" && sha256sum -c "${asset}.sha256") \
+           && tar -xzf "${tmp}/${asset}" -C "$CI_PROJECT_DIR/.pqc-guard/dist"; then
+          bin="$CI_PROJECT_DIR/.pqc-guard/dist/pqc-guard"
+        fi
+      fi
+
+      if [ -z "$bin" ] || [ ! -x "$bin" ]; then
+        apk add --no-cache rust cargo
+        cargo build --release --locked --manifest-path "$CI_PROJECT_DIR/Cargo.toml"
+        bin="$CI_PROJECT_DIR/target/release/pqc-guard"
+      fi
+
+      chmod +x "$bin"
+      echo "PQC_GUARD_BIN=$bin" >> "$CI_ENVIRONMENT_FILE"
+      echo "bin=$bin" >> "$CI_JOB_OUTPUT_FILE"
+    - |
+      set -euo pipefail
+      sarif_dir="$(dirname "$SARIF_FILE")"
+      if [ "$sarif_dir" != "." ]; then
+        mkdir -p "$sarif_dir"
+      fi
+      "$PQC_GUARD_BIN" scan "$PATH_TO_SCAN" \
+        --format sarif \
+        --min-severity "$MIN_SEVERITY" \
+        --output "$SARIF_FILE"
+    - |
+      set -euo pipefail
+      if [ -n "$BASELINE" ]; then
+        "$PQC_GUARD_BIN" ci "$PATH_TO_SCAN" --baseline "$BASELINE"
+      else
+        "$PQC_GUARD_BIN" scan "$PATH_TO_SCAN" \
+          --min-severity "$MIN_SEVERITY" \
+          --fail-on "$FAIL_ON"
+      fi
+  variables:
+    VERSION: "$[[ inputs.version ]]"
+    PATH_TO_SCAN: "$[[ inputs.path ]]"
+    BASELINE: "$[[ inputs.baseline ]]"
+    FAIL_ON: "$[[ inputs.fail-on ]]"
+    MIN_SEVERITY: "$[[ inputs.min-severity ]]"
+    SARIF_FILE: "$[[ inputs.sarif-file ]]"
+  artifacts:
+    when: always
+    reports:
+      sast: "$[[ inputs.sarif-file ]]"
+    expose_as: "$[[ inputs.artifact-name ]]"
+    paths:
+      - "$[[ inputs.sarif-file ]]"
+    expire_in: 1 week
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
