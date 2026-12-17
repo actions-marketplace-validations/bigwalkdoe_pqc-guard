@@ -139,6 +139,29 @@ pqc-guard ci . --baseline pqc-baseline.json
     baseline: .github/pqc-baseline.json
 ```
 
+### GitLab CI
+
+**Option 1: Component (recommended)**
+```yaml
+include:
+  - component: $CI_SERVER_FQDN/bigwalkdoe/pqc-guard/.gitlab/ci/components/pqc-guard@v0.7.0
+
+pqc-guard:
+  stage: test
+  inputs:
+    baseline: "pqc-baseline.json"
+    fail-on: "critical"
+```
+
+**Option 2: Standalone template**
+Copy `.gitlab-ci.yml.template` from this repo to your project as `.gitlab-ci.yml`, or include the variables and job in your existing pipeline. Configure via CI/CD variables:
+- `PQC_GUARD_VERSION` — release tag (e.g. `v0.7.0`) or `latest`
+- `PQC_GUARD_BASELINE` — path to baseline JSON (optional)
+- `PQC_GUARD_FAIL_ON` — `never`, `critical`, or `any`
+- `PQC_GUARD_MIN_SEVERITY` — `all` or `critical`
+
+The job uploads SARIF to GitLab's SAST report (Security Dashboard) and as a job artifact.
+
 ### Dashboard (optional)
 
 ```bash

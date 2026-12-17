@@ -34,7 +34,7 @@ Last reviewed: 2026-12-18, scanner `0.7.0` (v0.7.0 release run 50140105220 succe
 | Partial coverage is visible | Implemented | `ScanReport.partial`, warnings in CBOM metadata and SARIF invocations; `ci`/`verify` exit 2 with an "inconclusive" error instead of passing on partial scans; `tests/walker.rs`, `tests/{cbom,sarif,cli}.rs` |
 | Baseline diff and `ci --baseline` gate | Implemented | `src/baseline.rs`; `tests/baseline.rs`; partial-coverage rejection in `tests/cli.rs` |
 | GitHub Action | Implemented | `action.yml`; pinned by full commit SHA in README |
-| GitLab CI integration | Planned | not implemented |
+| GitLab CI integration | Implemented | `.gitlab/ci/components/pqc-guard/component.yml` (GitLab CI component) and `.gitlab-ci.yml.template` (standalone); downloads release binary or builds from source, runs scan, emits SARIF, uploads to GitLab SAST report and artifacts; gated by baseline or fail-on threshold |
 
 ## MCP
 
