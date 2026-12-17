@@ -7,7 +7,7 @@ and the pricing table must match this register.
 
 Status values: **Implemented**, **Limited**, **Experimental**, **Planned**, **Not certified**.
 
-Last reviewed: 2026-12-16, scanner `0.6.1` (release commit 7a37897b; v0.6.1 release run 49655007794 success).
+Last reviewed: 2026-12-18, scanner `0.7.0` (v0.7.0 release run 50140105220 success at commit ee1b38b1; v0.6.1 baseline at commit 7a37897b, release run 49655007794 success).
 
 ## Product and detection
 
@@ -34,7 +34,7 @@ Last reviewed: 2026-12-16, scanner `0.6.1` (release commit 7a37897b; v0.6.1 rele
 | Partial coverage is visible | Implemented | `ScanReport.partial`, warnings in CBOM metadata and SARIF invocations; `ci`/`verify` exit 2 with an "inconclusive" error instead of passing on partial scans; `tests/walker.rs`, `tests/{cbom,sarif,cli}.rs` |
 | Baseline diff and `ci --baseline` gate | Implemented | `src/baseline.rs`; `tests/baseline.rs`; partial-coverage rejection in `tests/cli.rs` |
 | GitHub Action | Implemented | `action.yml`; pinned by full commit SHA in README |
-| GitLab CI integration | Planned | not implemented |
+| GitLab CI integration | Implemented | `.gitlab/ci/components/pqc-guard/component.yml` (GitLab CI component) and `.gitlab-ci.yml.template` (standalone); downloads release binary or builds from source, runs scan, emits SARIF, uploads to GitLab SAST report and artifacts; gated by baseline or fail-on threshold |
 
 ## MCP
 
@@ -46,7 +46,7 @@ Last reviewed: 2026-12-16, scanner `0.6.1` (release commit 7a37897b; v0.6.1 rele
 | Bounded scan/output budgets | Limited | `ScanLimits`, `PQC_GUARD_MCP_MAX_OUTPUT_BYTES`; budgets enforced in walk/read paths; sparse/size-change/aggregate-budget/concurrency tests pass (`tests/walker.rs`). Formal peak-memory benchmark added (`scripts/benchmark.py` records peak RSS via `/usr/bin/time -v`; results in `docs/benchmark-results.json`; 1,000-file corpus median peak RSS ~18 MiB). |
 | Migration recipes are NIST-informed guidance | Implemented | `playbooks/fips_203_mlkem.md`, `playbooks/fips_204_mldsa.md` |
 | "Verified NIST-compliant" or certified recipes | Not claimed | recipes are guidance, not a conformance certificate |
-| Auto-remediation / automated PR bot | Planned | not implemented |
+| Auto-remediation / automated PR bot (Enterprise tier) | Implemented | `src/dashboard/remediation.rs` + `github.rs`; `api.rs` `pr_remediation_create` requires `Tier::Enterprise`; integration test asserts viewer rejection (`tests/dashboard_tenant_isolation.rs`) |
 
 ## Dashboard and billing
 
@@ -70,8 +70,8 @@ Last reviewed: 2026-12-16, scanner `0.6.1` (release commit 7a37897b; v0.6.1 rele
 |---|---|---|
 | Immutable Action pinning | Implemented | every third-party `uses:` in `.github/workflows/*.yml` and `action.yml` has a 40-char SHA |
 | Build provenance attestations | Implemented | `actions/attest-build-provenance` in `release.yml` |
-| Provenance verified against expected identity before publish | Implemented | release job runs `gh attestation verify` with `--repo`, `--signer-workflow`, `--source-digest`, `--source-ref`. v0.6.1 release run 49655007794 (tag commit 7a37897b) succeeded; all six assets (archive, SBOM, manifest for x86_64 and aarch64) independently verified with `gh attestation verify` exit 0, and `scripts/verify-release.py` passed for both targets. Full transcript: `docs/release-evidence-v0.6.1.md`. |
-| SBOM tied to the exact release archive | Implemented | `scripts/bind-sbom.py`, `scripts/create-release-manifest.py`, `scripts/verify-release.py`; negative tests in `scripts/test_release_verification.py`; v0.6.1 SBOMs contain 344 packages each and bind the archive SHA-256 (`docs/release-evidence-v0.6.1.md`) |
+| Provenance verified against expected identity before publish | Implemented | release job runs `gh attestation verify` with `--repo`, `--signer-workflow`, `--source-digest`, `--source-ref`. v0.7.0 release run 50140105220 (tag commit ee1b38b1) succeeded; all six assets independently verified with `gh attestation verify` exit 0 and `scripts/verify-release.py` passed for both targets (`docs/release-evidence-v0.7.0.md`). v0.6.1 release run 49655007794 (tag commit 7a37897b) succeeded and was likewise verified (`docs/release-evidence-v0.6.1.md`). |
+| SBOM tied to the exact release archive | Implemented | `scripts/bind-sbom.py`, `scripts/create-release-manifest.py`, `scripts/verify-release.py`; negative tests in `scripts/test_release_verification.py`; v0.7.0 SBOMs contain 344 packages each and bind the archive SHA-256 (`docs/release-evidence-v0.7.0.md`) |
 | Tampered artifact fails | Implemented | `test_modified_artifact_fails_even_if_archive_is_rewritten`, `test_modified_artifact_fails_when_adjacent_sbom_is_rewritten` |
 | Version metadata consistency | Implemented | `scripts/check-version-consistency.sh` in CI and release gates |
 | Consumer verification instructions | Implemented | `docs/release-verification.md` |

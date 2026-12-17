@@ -1,0 +1,93 @@
+# pqc-guard GitLab CI Template
+# Copy this to .gitlab-ci.yml in your project, or include the component:
+#   include:
+#     - component: $CI_SERVER_FQDN/bigwalkdoe/pqc-guard/.gitlab/ci/components/pqc-guard@v0.7.0
+
+stages:
+  - test
+
+variables:
+  # pqc-guard release version to download (e.g. v0.7.0) or "latest"
+  PQC_GUARD_VERSION: "latest"
+  # Directory to scan
+  PQC_GUARD_PATH: "."
+  # Baseline JSON file (optional) — when set, only new findings fail the job
+  PQC_GUARD_BASELINE: ""
+  # Gate threshold when no baseline: never, critical, any
+  PQC_GUARD_FAIL_ON: "critical"
+  # Minimum severity for SARIF and no-baseline gate: all, critical
+  PQC_GUARD_MIN_SEVERITY: "all"
+  # Output SARIF file path
+  PQC_GUARD_SARIF_FILE: "pqc-guard.sarif"
+
+pqc-guard:
+  stage: test
+  image: registry.gitlab.com/gitlab-org/ci-cd/docker:latest
+  before_script:
+    - apk add --no-cache curl tar sha256sum ca-certificates
+  script:
+    - |
+      set -euo pipefail
+      arch="$(uname -m)"
+      case "$arch" in
+        x86_64) target="x86_64-unknown-linux-gnu" ;;
+        aarch64) target="aarch64-unknown-linux-gnu" ;;
+        *) target="" ;;
+      esac
+
+      bin=""
+      tmp="${TMPDIR:-/tmp}"
+      if [ -n "$target" ]; then
+        mkdir -p "$CI_PROJECT_DIR/.pqc-guard/dist"
+        if [ "$PQC_GUARD_VERSION" = "latest" ]; then
+          base="https://github.com/bigwalkdoe/pqc-guard/releases/latest/download"
+        else
+          base="https://github.com/bigwalkdoe/pqc-guard/releases/download/${PQC_GUARD_VERSION}"
+        fi
+        asset="pqc-guard-${target}.tar.gz"
+        if curl -fsSL "${base}/${asset}" -o "${tmp}/${asset}" \
+           && curl -fsSL "${base}/${asset}.sha256" -o "${tmp}/${asset}.sha256" \
+           && (cd "$tmp" && sha256sum -c "${asset}.sha256") \
+           && tar -xzf "${tmp}/${asset}" -C "$CI_PROJECT_DIR/.pqc-guard/dist"; then
+          bin="$CI_PROJECT_DIR/.pqc-guard/dist/pqc-guard"
+        fi
+      fi
+
+      if [ -z "$bin" ] || [ ! -x "$bin" ]; then
+        apk add --no-cache rust cargo
+        cargo build --release --locked --manifest-path "$CI_PROJECT_DIR/Cargo.toml"
+        bin="$CI_PROJECT_DIR/target/release/pqc-guard"
+      fi
+
+      chmod +x "$bin"
+      echo "PQC_GUARD_BIN=$bin" >> "$CI_ENVIRONMENT_FILE"
+    - |
+      set -euo pipefail
+      sarif_dir="$(dirname "$PQC_GUARD_SARIF_FILE")"
+      if [ "$sarif_dir" != "." ]; then
+        mkdir -p "$sarif_dir"
+      fi
+      "$PQC_GUARD_BIN" scan "$PQC_GUARD_PATH" \
+        --format sarif \
+        --min-severity "$PQC_GUARD_MIN_SEVERITY" \
+        --output "$PQC_GUARD_SARIF_FILE"
+    - |
+      set -euo pipefail
+      if [ -n "$PQC_GUARD_BASELINE" ]; then
+        "$PQC_GUARD_BIN" ci "$PQC_GUARD_PATH" --baseline "$PQC_GUARD_BASELINE"
+      else
+        "$PQC_GUARD_BIN" scan "$PQC_GUARD_PATH" \
+          --min-severity "$PQC_GUARD_MIN_SEVERITY" \
+          --fail-on "$PQC_GUARD_FAIL_ON"
+      fi
+  artifacts:
+    when: always
+    reports:
+      sast: "$PQC_GUARD_SARIF_FILE"
+    expose_as: "pqc-guard-sarif"
+    paths:
+      - "$PQC_GUARD_SARIF_FILE"
+    expire_in: 1 week
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH

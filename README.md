@@ -5,7 +5,7 @@
 **Deterministic scanner for quantum-vulnerable cryptography and secrets in Go, Python, Rust, Java, and C++.**
 
 [![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
-[![Version](https://img.shields.io/badge/version-0.6.1-0ea5e9?style=flat-square)](Cargo.toml)
+[![Version](https://img.shields.io/badge/version-0.7.0-0ea5e9?style=flat-square)](Cargo.toml)
 
 [Quickstart](#quickstart) • [MCP Setup](#mcp-server-setup) • [Usage](#usage) • [Development](#development)
 
@@ -133,11 +133,34 @@ pqc-guard ci . --baseline pqc-baseline.json
 ### GitHub Action
 
 ```yaml
-- uses: bigwalkdoe/pqc-guard@7a37897b39ddbbc3716e7d0c16e079bf191577e9 # v0.6.1
+- uses: bigwalkdoe/pqc-guard@2b1677b148de4f01318e6be732592a6dbb2494c2 # v0.7.0
   with:
     path: .
     baseline: .github/pqc-baseline.json
 ```
+
+### GitLab CI
+
+**Option 1: Component (recommended)**
+```yaml
+include:
+  - component: $CI_SERVER_FQDN/bigwalkdoe/pqc-guard/.gitlab/ci/components/pqc-guard@v0.7.0
+
+pqc-guard:
+  stage: test
+  inputs:
+    baseline: "pqc-baseline.json"
+    fail-on: "critical"
+```
+
+**Option 2: Standalone template**
+Copy `.gitlab-ci.yml.template` from this repo to your project as `.gitlab-ci.yml`, or include the variables and job in your existing pipeline. Configure via CI/CD variables:
+- `PQC_GUARD_VERSION` — release tag (e.g. `v0.7.0`) or `latest`
+- `PQC_GUARD_BASELINE` — path to baseline JSON (optional)
+- `PQC_GUARD_FAIL_ON` — `never`, `critical`, or `any`
+- `PQC_GUARD_MIN_SEVERITY` — `all` or `critical`
+
+The job uploads SARIF to GitLab's SAST report (Security Dashboard) and as a job artifact.
 
 ### Dashboard (optional)
 
@@ -184,3 +207,4 @@ MIT OR Apache-2.0 (see [LICENSE-MIT](LICENSE-MIT))
 ## License
 
 Free to use locally. For supported/licensed use, get a license at [Arcvanti Devtools](https://arcvanti-devtools.fly.dev/catalog/) — or get the [Bundle](https://arcvanti-devtools.fly.dev/catalog/) for all tools.
+# GitLab CI integration - trigger CI
