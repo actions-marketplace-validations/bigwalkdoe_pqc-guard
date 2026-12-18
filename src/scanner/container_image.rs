@@ -172,8 +172,26 @@ pub fn scan_container_image(
     path: &Path,
     limits: &ScanLimits,
 ) -> Result<ContainerScanResult, String> {
-    // Parse the OCI tarball; the owner keeps extracted layers alive for this scope.
-    let materialized = parse_oci_tarball(path)?;
+    scan_container_image_source(&ImageSource::Tarball(path.to_path_buf()), limits)
+}
+
+/// Scan a container image from any supported input form.
+pub fn scan_container_image_source(
+    source: &ImageSource,
+    limits: &ScanLimits,
+) -> Result<ContainerScanResult, String> {
+    let materialized = match source {
+        ImageSource::Tarball(path) => parse_oci_tarball(path)?,
+        ImageSource::Layout(dir) => parse_oci_layout(dir)?,
+        ImageSource::Registry(_) => return Err("registry source requires pull_image".to_string()),
+    };
+    scan_materialized(materialized, limits)
+}
+
+fn scan_materialized(
+    materialized: MaterializedImage,
+    limits: &ScanLimits,
+) -> Result<ContainerScanResult, String> {
     let layout = &materialized.layout;
 
     // Identify base image from manifest history
@@ -307,12 +325,58 @@ pub struct MaterializedImage {
     pub layout: OciLayout,
     _dir: Option<TempDir>,
 }
-
 impl MaterializedImage {
     #[cfg(test)]
     pub fn temp_path(&self) -> Option<&Path> {
         self._dir.as_ref().map(|dir| dir.path())
     }
+}
+
+/// Path of a digest-addressed blob inside an OCI layout directory.
+fn layout_blob_path(dir: &Path, digest: &str) -> Result<PathBuf, String> {
+    let hex = digest
+        .strip_prefix("sha256:")
+        .ok_or_else(|| format!("unsupported digest {digest}"))?;
+    Ok(dir.join("blobs").join("sha256").join(hex))
+}
+
+fn read_layout_blob(dir: &Path, digest: &str) -> Result<Vec<u8>, String> {
+    let path = layout_blob_path(dir, digest)?;
+    std::fs::read(&path).map_err(|e| format!("Failed to read blob {digest}: {e}"))
+}
+
+/// Parse an OCI image layout directory (oci-layout + index.json + blobs/sha256).
+pub fn parse_oci_layout(dir: &Path) -> Result<MaterializedImage, String> {
+    let index_bytes = std::fs::read(dir.join("index.json"))
+        .map_err(|e| format!("Failed to read index.json: {e}"))?;
+    let index: oci_spec::image::ImageIndex = serde_json::from_slice(&index_bytes)
+        .map_err(|e| format!("Failed to parse index.json: {e}"))?;
+    let descriptor = index
+        .manifests()
+        .first()
+        .ok_or("no manifests in index.json")?;
+    let manifest_bytes = read_layout_blob(dir, &descriptor.digest().to_string())?;
+    let manifest: oci_spec::image::ImageManifest = serde_json::from_slice(&manifest_bytes)
+        .map_err(|e| format!("Failed to parse manifest blob: {e}"))?;
+    let config_bytes = read_layout_blob(dir, &manifest.config().digest().to_string())?;
+    let config: oci_spec::image::ImageConfiguration = serde_json::from_slice(&config_bytes)
+        .map_err(|e| format!("Failed to parse config blob: {e}"))?;
+    let mut layer_paths = Vec::new();
+    for layer in manifest.layers() {
+        let path = layout_blob_path(dir, &layer.digest().to_string())?;
+        if !path.is_file() {
+            return Err(format!("missing layer blob {}", layer.digest()));
+        }
+        layer_paths.push(path);
+    }
+    Ok(MaterializedImage {
+        layout: OciLayout {
+            manifest,
+            config,
+            layer_paths,
+        },
+        _dir: None,
+    })
 }
 
 /// Internal representation of an extracted OCI image layout.
@@ -836,6 +900,81 @@ mod tests {
             !packages.iter().any(|p| p.name == "host-secret"),
             "must not follow symlink outside extraction root: {packages:?}"
         );
+    }
+
+    /// Build an OCI layout under `root`; when `include_layer` is false the layer blob is omitted.
+    fn build_layout(root: &Path, include_layer: bool) -> PathBuf {
+        let layout = root.join("layout");
+        std::fs::create_dir_all(layout.join("blobs/sha256")).unwrap();
+        std::fs::write(
+            layout.join("oci-layout"),
+            br#"{"imageLayoutVersion":"1.0.0"}"#,
+        )
+        .unwrap();
+
+        let layer = write_dpkg_layer();
+        let layer_digest = sha256_bytes(&layer);
+        let config = serde_json::json!({"architecture":"amd64","os":"linux","rootfs":{"type":"layers","diff_ids":[]}});
+        let config_bytes = serde_json::to_vec(&config).unwrap();
+        let config_digest = sha256_bytes(&config_bytes);
+
+        let manifest = serde_json::json!({
+            "schemaVersion": 2,
+            "mediaType": "application/vnd.oci.image.manifest.v1+json",
+            "config": {"mediaType": "application/vnd.oci.image.config.v1+json", "digest": format!("sha256:{config_digest}"), "size": config_bytes.len()},
+            "layers": [{"mediaType": "application/vnd.oci.image.layer.v1.tar", "digest": format!("sha256:{layer_digest}"), "size": layer.len()}]
+        });
+        let manifest_bytes = serde_json::to_vec(&manifest).unwrap();
+        let manifest_digest = sha256_bytes(&manifest_bytes);
+
+        std::fs::write(
+            layout.join("blobs/sha256").join(&config_digest),
+            &config_bytes,
+        )
+        .unwrap();
+        if include_layer {
+            std::fs::write(layout.join("blobs/sha256").join(&layer_digest), &layer).unwrap();
+        }
+        std::fs::write(
+            layout.join("blobs/sha256").join(&manifest_digest),
+            &manifest_bytes,
+        )
+        .unwrap();
+        std::fs::write(
+            layout.join("index.json"),
+            serde_json::to_vec(&serde_json::json!({
+                "schemaVersion": 2,
+                "manifests": [{"mediaType": "application/vnd.oci.image.manifest.v1+json", "digest": format!("sha256:{manifest_digest}"), "size": manifest_bytes.len()}]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        layout
+    }
+
+    #[test]
+    fn oci_layout_directory_scans_like_a_tarball() {
+        let dir = tempfile::tempdir().unwrap();
+        let layout = build_layout(dir.path(), true);
+        let source = resolve_source(&layout, None).unwrap();
+        let limits = ScanLimits::default();
+        let result = scan_container_image_source(&source, &limits).unwrap();
+        assert!(!result.layers.is_empty());
+        assert!(
+            result.findings.iter().any(|f| f.primitive == "PKG-openssl"),
+            "{:?}",
+            result.findings
+        );
+    }
+
+    #[test]
+    fn layout_with_missing_layer_blob_errors_cleanly() {
+        let dir = tempfile::tempdir().unwrap();
+        let layout = build_layout(dir.path(), false);
+        let source = resolve_source(&layout, None).unwrap();
+        let limits = ScanLimits::default();
+        let err = scan_container_image_source(&source, &limits).unwrap_err();
+        assert!(err.contains("missing layer blob"), "{err}");
     }
 }
 #[cfg(test)]
