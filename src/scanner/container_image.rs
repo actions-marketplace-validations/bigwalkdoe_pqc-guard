@@ -321,11 +321,16 @@ pub fn parse_oci_tarball(path: &Path) -> Result<MaterializedImage, String> {
 
 /// An image whose blobs are materialized on disk. Owns the extraction directory (if any)
 /// so layer paths stay valid while the scan runs and nothing leaks afterwards.
+#[derive(Debug)]
 pub struct MaterializedImage {
     pub layout: OciLayout,
     _dir: Option<TempDir>,
 }
 impl MaterializedImage {
+    pub(crate) fn new(layout: OciLayout, dir: Option<TempDir>) -> Self {
+        Self { layout, _dir: dir }
+    }
+
     #[cfg(test)]
     pub fn temp_path(&self) -> Option<&Path> {
         self._dir.as_ref().map(|dir| dir.path())
@@ -380,6 +385,7 @@ pub fn parse_oci_layout(dir: &Path) -> Result<MaterializedImage, String> {
 }
 
 /// Internal representation of an extracted OCI image layout.
+#[derive(Debug)]
 pub struct OciLayout {
     pub manifest: oci_spec::image::ImageManifest,
     pub config: oci_spec::image::ImageConfiguration,
