@@ -187,14 +187,33 @@ pub fn scan_container_image(
 }
 
 /// Parse an OCI tarball into manifest, config, and layer paths.
+/// Open a tar archive, transparently decompressing gzip.
+/// zstd is rejected with a clear message instead of a confusing tar parse error.
+fn open_tar_reader(path: &Path) -> Result<Archive<Box<dyn std::io::Read>>, String> {
+    use std::io::{Read, Seek};
+    let mut file = std::fs::File::open(path).map_err(|e| format!("Failed to open tarball: {e}"))?;
+    let mut magic = [0u8; 4];
+    let n = file.read(&mut magic).map_err(|e| e.to_string())?;
+    file.seek(std::io::SeekFrom::Start(0))
+        .map_err(|e| e.to_string())?;
+    if n >= 4 && magic == [0x28, 0xb5, 0x2f, 0xfd] {
+        return Err("unsupported layer compression: zstd".to_string());
+    }
+    let reader: Box<dyn std::io::Read> = if n >= 2 && magic[..2] == [0x1f, 0x8b] {
+        Box::new(flate2::read::GzDecoder::new(file))
+    } else {
+        Box::new(file)
+    };
+    Ok(Archive::new(reader))
+}
+
 pub fn parse_oci_tarball(path: &Path) -> Result<OciLayout, String> {
     // Extract tarball to temporary directory
     let temp_dir = TempDir::new().map_err(|e| format!("Failed to create temp dir: {}", e))?;
     let extract_path = temp_dir.path();
 
     // Open and extract the tarball
-    let file = std::fs::File::open(path).map_err(|e| format!("Failed to open tarball: {}", e))?;
-    let mut archive = Archive::new(file);
+    let mut archive = open_tar_reader(path)?;
     archive
         .unpack(extract_path)
         .map_err(|e| format!("Failed to extract tarball: {}", e))?;
@@ -330,9 +349,7 @@ pub fn inventory_layer(layer_path: &Path, limits: &ScanLimits) -> Result<Vec<Pac
     let temp_dir = TempDir::new().map_err(|e| format!("Failed to create temp dir: {}", e))?;
     let extract_path = temp_dir.path();
 
-    let file =
-        std::fs::File::open(layer_path).map_err(|e| format!("Failed to open layer: {}", e))?;
-    let mut archive = Archive::new(file);
+    let mut archive = open_tar_reader(layer_path)?;
     archive
         .unpack(extract_path)
         .map_err(|e| format!("Failed to extract layer: {}", e))?;
@@ -550,4 +567,79 @@ fn sha256_hex(input: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(input.as_bytes());
     hex::encode(hasher.finalize())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn write_dpkg_layer() -> Vec<u8> {
+        // tar containing var/lib/dpkg/status with one installed package
+        let mut tar_bytes = Vec::new();
+        let mut builder = tar::Builder::new(&mut tar_bytes);
+        let status = b"Package: openssl\nStatus: install ok installed\nVersion: 3.0.2\n\n";
+        let mut header = tar::Header::new_gnu();
+        header.set_size(status.len() as u64);
+        header.set_mode(0o644);
+        header.set_cksum();
+        builder
+            .append_data(&mut header, "var/lib/dpkg/status", &status[..])
+            .unwrap();
+        builder.finish().unwrap();
+        drop(builder);
+        tar_bytes
+    }
+
+    #[test]
+    fn gzip_compressed_layer_is_inventoried() {
+        use flate2::Compression;
+        use flate2::write::GzEncoder;
+        use std::io::Write;
+
+        let dir = tempfile::tempdir().unwrap();
+        let layer = dir.path().join("layer.tar.gz");
+        let raw = write_dpkg_layer();
+        let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+        encoder.write_all(&raw).unwrap();
+        std::fs::write(&layer, encoder.finish().unwrap()).unwrap();
+
+        let limits = ScanLimits::default();
+        let packages = inventory_layer(&layer, &limits).unwrap();
+        assert!(packages.iter().any(|p| p.name == "openssl"), "{packages:?}");
+    }
+
+    #[test]
+    fn truncated_gzip_layer_errors_cleanly() {
+        let dir = tempfile::tempdir().unwrap();
+        let layer = dir.path().join("layer.tar.gz");
+        let mut raw = vec![0x1f, 0x8b, 0x08, 0x00];
+        raw.extend_from_slice(&[0u8; 10]);
+        std::fs::write(&layer, raw).unwrap();
+
+        let limits = ScanLimits::default();
+        let err = inventory_layer(&layer, &limits).unwrap_err();
+        assert!(err.contains("extract"), "{err}");
+    }
+
+    #[test]
+    fn zstd_layer_is_rejected_with_clear_message() {
+        let dir = tempfile::tempdir().unwrap();
+        let layer = dir.path().join("layer.tar.zst");
+        std::fs::write(&layer, [0x28, 0xb5, 0x2f, 0xfd, 0, 0, 0, 0]).unwrap();
+
+        let limits = ScanLimits::default();
+        let err = inventory_layer(&layer, &limits).unwrap_err();
+        assert!(err.contains("zstd"), "{err}");
+    }
+
+    #[test]
+    fn plain_tar_layer_still_works() {
+        let dir = tempfile::tempdir().unwrap();
+        let layer = dir.path().join("layer.tar");
+        std::fs::write(&layer, write_dpkg_layer()).unwrap();
+
+        let limits = ScanLimits::default();
+        let packages = inventory_layer(&layer, &limits).unwrap();
+        assert!(packages.iter().any(|p| p.name == "openssl"), "{packages:?}");
+    }
 }
