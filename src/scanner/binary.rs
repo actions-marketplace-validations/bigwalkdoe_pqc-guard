@@ -1,4 +1,5 @@
 use crate::scanner::{CryptoFinding, QuantumRisk};
+use serde::{Deserialize, Serialize};
 use std::io::Read;
 use std::path::Path;
 
@@ -110,7 +111,7 @@ const CRYPTO_LIB_MARKERS: &[&str] = &[
     "libsodium",
 ];
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CryptoKind {
     Asymmetric,
     Symmetric,
@@ -124,6 +125,21 @@ pub struct Primitive {
     pub name: String,
     pub kind: CryptoKind,
     pub link: Option<String>, // "dynamic" | "static" | "unknown"
+}
+
+/// A single dependency-graph finding connecting a crypto primitive to its linked library.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DependencyGraphFinding {
+    pub id: String,
+    pub fingerprint: String,
+    pub rule_id: String,
+    pub file_path: String,
+    pub primitive: String, // e.g. "RSA", "AES", "SHA"
+    pub kind: CryptoKind,
+    pub link: Option<String>, // "dynamic", "static", "unknown"
+    pub linked_lib: String,   // the library name (e.g. "libcrypto.so.3")
+    pub risk: QuantumRisk,
+    pub code_snippet: String,
 }
 
 /// Extract crypto-related symbol names from an ELF.
@@ -421,6 +437,66 @@ pub fn build_findings(
         .collect()
 }
 
+/// Build dependency-graph findings connecting crypto primitives to their linked libraries.
+pub fn build_dependency_graph(
+    rel: &str,
+    primitives: &[Primitive],
+    deps: &[String],
+) -> Vec<DependencyGraphFinding> {
+    let mut out: Vec<DependencyGraphFinding> = Vec::new();
+
+    let crypto_deps: Vec<String> = deps
+        .iter()
+        .filter(|d| {
+            CRYPTO_LIB_MARKERS
+                .iter()
+                .any(|m| d.to_lowercase().contains(&m.to_lowercase()))
+        })
+        .cloned()
+        .collect();
+
+    let dep_str = if crypto_deps.is_empty() {
+        "none".to_string()
+    } else {
+        crypto_deps.join(",")
+    };
+
+    for p in primitives {
+        let risk = match p.kind {
+            CryptoKind::Library => QuantumRisk::Moderate,
+            _ => QuantumRisk::Critical,
+        };
+        let link = p.link.clone().unwrap_or_else(|| "unknown".to_string());
+        let linked_lib = if !crypto_deps.is_empty() {
+            crypto_deps[0].clone()
+        } else {
+            // If no crypto deps found, look for any lib marker
+            "unknown".to_string()
+        };
+        let primitive = format!("BIN-{}", p.name);
+        let fingerprint = uuid5(&format!("{rel}graph:{primitive}:{link}:{dep_str}"));
+        let id = uuid5(&format!("{fingerprint}1"));
+        let snippet = format!(
+            "primitive={}, kind={:?}, link={}, deps={}",
+            p.name, p.kind, link, dep_str
+        );
+
+        out.push(DependencyGraphFinding {
+            id,
+            fingerprint,
+            rule_id: "pqc-binary-dependency-graph".to_string(),
+            file_path: rel.to_string(),
+            primitive: p.name.clone(),
+            kind: p.kind,
+            link: Some(link),
+            linked_lib,
+            risk,
+            code_snippet: snippet,
+        });
+    }
+    out
+}
+
 pub fn is_binary(path: &Path) -> bool {
     use std::io::Read;
     // Only the 4-byte magic header is inspected. The expensive size check is applied later,
@@ -571,6 +647,81 @@ pub fn scan_binary(root: &Path, path: &Path, max_bytes: u64) -> Result<Vec<Crypt
     Ok(fallback_string_scan(&rel, &strings))
 }
 
+/// Like `scan_binary`, but also returns dependency-graph findings that connect
+/// detected crypto primitives to their linked libraries.
+pub fn scan_binary_with_graph(
+    root: &Path,
+    path: &Path,
+    max_bytes: u64,
+) -> Result<(Vec<CryptoFinding>, Vec<DependencyGraphFinding>), String> {
+    let rel = path
+        .strip_prefix(root)
+        .unwrap_or(path)
+        .display()
+        .to_string();
+    let (file, _canonical, len) = super::open_regular_within_root(root, path, max_bytes)?;
+    let mut bytes = Vec::with_capacity(len.min(max_bytes) as usize);
+    file.take(max_bytes)
+        .read_to_end(&mut bytes)
+        .map_err(|error| error.to_string())?;
+
+    // Try structured parse (ELF/Mach-O/PE) for richer findings.
+    let structured = (|| -> Option<(Vec<CryptoFinding>, Vec<DependencyGraphFinding>)> {
+        match detect_format(&bytes) {
+            BinaryFormat::Elf => {
+                let elf = goblin::elf::Elf::parse(&bytes).ok()?;
+                let symbols = extract_crypto_symbols_elf(&elf);
+                let deps = extract_dynamic_deps_elf(&elf);
+                let arch = Some(format!("{:?}", elf.header.e_machine));
+                let prims = classify_primitives(&symbols, &deps);
+                if prims.is_empty() {
+                    return None;
+                }
+                let crypto = build_findings(&rel, &prims, &deps, arch.as_deref());
+                let graph = build_dependency_graph(&rel, &prims, &deps);
+                Some((crypto, graph))
+            }
+            BinaryFormat::MachO => {
+                let macho = goblin::mach::MachO::parse(&bytes, 0).ok()?;
+                let symbols = extract_crypto_symbols_macho(&macho);
+                let deps = extract_dynamic_deps_macho(&macho);
+                let arch = Some(format!("{:?}", macho.header.cputype));
+                let prims = classify_primitives(&symbols, &deps);
+                if prims.is_empty() {
+                    return None;
+                }
+                let crypto = build_findings(&rel, &prims, &deps, arch.as_deref());
+                let graph = build_dependency_graph(&rel, &prims, &deps);
+                Some((crypto, graph))
+            }
+            BinaryFormat::Pe => {
+                let pe = goblin::pe::PE::parse(&bytes).ok()?;
+                let symbols = extract_crypto_symbols_pe(&pe);
+                let deps = extract_dynamic_deps_pe(&pe);
+                let arch = Some(format!("{:?}", pe.header.coff_header.machine));
+                let prims = classify_primitives(&symbols, &deps);
+                if prims.is_empty() {
+                    return None;
+                }
+                let crypto = build_findings(&rel, &prims, &deps, arch.as_deref());
+                let graph = build_dependency_graph(&rel, &prims, &deps);
+                Some((crypto, graph))
+            }
+            BinaryFormat::Unknown => None,
+        }
+    })();
+
+    if let Some((crypto, graph)) = structured {
+        return Ok((crypto, graph));
+    }
+
+    // Fallback: string-marker heuristic (original behavior)
+    let strings = extract_printable_strings(&bytes);
+    let crypto = fallback_string_scan(&rel, &strings);
+    // For fallback, we don't have structured deps; emit empty graph
+    Ok((crypto, Vec::new()))
+}
+
 fn uuid5(name: &str) -> String {
     use uuid::Uuid;
     Uuid::new_v5(&Uuid::NAMESPACE_URL, name.as_bytes()).to_string()
@@ -694,7 +845,7 @@ mod tests {
         let path = std::env::temp_dir().join("pqc-guard-oversized.bin");
         let mut data = vec![0u8; 1024];
         data[..4].copy_from_slice(&[0x7f, b'E', b'L', b'F']);
-        std::fs::write(&path, &data).unwrap();
+        std::fs::write(&path, data).unwrap();
         assert!(is_binary(&path));
         let error = scan_binary(Path::new("/"), &path, 16).unwrap_err();
         assert!(error.contains("exceeds 16 byte limit"), "{error}");
@@ -707,10 +858,102 @@ mod tests {
         let mut data = vec![0x7f, b'E', b'L', b'F', 0];
         data.extend_from_slice(b"libcrypto\0");
         data.extend(std::iter::repeat_n(b'A', 1024));
-        std::fs::write(&path, &data).unwrap();
+        std::fs::write(&path, data).unwrap();
         let findings = scan_binary(Path::new("/"), &path, 2048).unwrap();
         assert_eq!(findings.len(), 1);
         assert!(findings[0].primitive.contains("libcrypto"));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn dependency_graph_rsa_dynamic() {
+        let prims = vec![Primitive {
+            name: "RSA".to_string(),
+            kind: CryptoKind::Asymmetric,
+            link: Some("dynamic".to_string()),
+        }];
+        let deps = vec!["libcrypto.so.3".to_string()];
+        let graph = build_dependency_graph("test_binary", &prims, &deps);
+        assert_eq!(graph.len(), 1);
+        assert_eq!(graph[0].primitive, "RSA");
+        assert_eq!(graph[0].linked_lib, "libcrypto.so.3");
+        assert_eq!(graph[0].link, Some("dynamic".to_string()));
+        assert_eq!(graph[0].risk, QuantumRisk::Critical);
+    }
+
+    #[test]
+    fn dependency_graph_rsa_static() {
+        let prims = vec![Primitive {
+            name: "RSA".to_string(),
+            kind: CryptoKind::Asymmetric,
+            link: Some("static".to_string()),
+        }];
+        let deps = vec!["libcrypto.so.3".to_string()];
+        let graph = build_dependency_graph("test_binary", &prims, &deps);
+        assert_eq!(graph.len(), 1);
+        assert_eq!(graph[0].primitive, "RSA");
+        assert_eq!(graph[0].linked_lib, "libcrypto.so.3");
+        assert_eq!(graph[0].link, Some("static".to_string()));
+        assert_eq!(graph[0].risk, QuantumRisk::Critical);
+    }
+
+    #[test]
+    fn dependency_graph_library_only() {
+        let prims = vec![Primitive {
+            name: "libcrypto".to_string(),
+            kind: CryptoKind::Library,
+            link: Some("dynamic".to_string()),
+        }];
+        let deps = vec!["libcrypto.so.3".to_string()];
+        let graph = build_dependency_graph("test_binary", &prims, &deps);
+        assert_eq!(graph.len(), 1);
+        assert_eq!(graph[0].primitive, "libcrypto");
+        assert_eq!(graph[0].kind, CryptoKind::Library);
+        assert_eq!(graph[0].link, Some("dynamic".to_string()));
+        assert_eq!(graph[0].risk, QuantumRisk::Moderate);
+    }
+
+    #[test]
+    fn dependency_graph_no_primitives_no_deps() {
+        let prims = vec![];
+        let deps = vec![];
+        let graph = build_dependency_graph("test_binary", &prims, &deps);
+        assert!(graph.is_empty());
+    }
+
+    #[test]
+    fn scan_binary_with_graph_elf_rsa() {
+        let path = std::env::temp_dir().join("pqc-guard-graph-test.bin");
+        // Build a minimal ELF64 header (same as parses_elf64_header test)
+        let elf = minimal_elf64_header();
+        // Add some extra data that might trigger the graph logic
+        // Note: this minimal ELF won't have symbol tables, so graph may be empty
+        // The integration test in tests/binary.rs tests with a real compiled binary
+        std::fs::write(&path, &elf).unwrap();
+        let (crypto, graph) = scan_binary_with_graph(Path::new("/"), &path, u64::MAX).unwrap();
+        // Minimal ELF has no symbol table, so no crypto primitives detected
+        // but function should not panic
+        let _ = crypto; // may be empty
+        let _ = graph; // may be empty
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn scan_binary_with_graph_fallback() {
+        let path = std::env::temp_dir().join("pqc-guard-graph-fallback.bin");
+        let data = [
+            0x7f, b'E', b'L', b'F', 0, 0, 0, 0, b'l', b'i', b'b', b'c', b'r', b'y', b'p', b't',
+            b'o',
+        ];
+        std::fs::write(&path, data).unwrap();
+        let (crypto, graph) = scan_binary_with_graph(Path::new("/"), &path, u64::MAX).unwrap();
+        assert!(!crypto.is_empty());
+        // Fallback graph should be empty (no structured parsing)
+        assert!(
+            graph.is_empty(),
+            "fallback should produce empty graph, got {:#?}",
+            graph
+        );
         let _ = std::fs::remove_file(&path);
     }
 }
