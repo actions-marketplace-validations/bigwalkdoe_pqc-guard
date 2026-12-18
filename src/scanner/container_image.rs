@@ -355,15 +355,15 @@ pub fn parse_oci_layout(dir: &Path) -> Result<MaterializedImage, String> {
         .manifests()
         .first()
         .ok_or("no manifests in index.json")?;
-    let manifest_bytes = read_layout_blob(dir, &descriptor.digest().to_string())?;
+    let manifest_bytes = read_layout_blob(dir, descriptor.digest().as_ref())?;
     let manifest: oci_spec::image::ImageManifest = serde_json::from_slice(&manifest_bytes)
         .map_err(|e| format!("Failed to parse manifest blob: {e}"))?;
-    let config_bytes = read_layout_blob(dir, &manifest.config().digest().to_string())?;
+    let config_bytes = read_layout_blob(dir, manifest.config().digest().as_ref())?;
     let config: oci_spec::image::ImageConfiguration = serde_json::from_slice(&config_bytes)
         .map_err(|e| format!("Failed to parse config blob: {e}"))?;
     let mut layer_paths = Vec::new();
     for layer in manifest.layers() {
-        let path = layout_blob_path(dir, &layer.digest().to_string())?;
+        let path = layout_blob_path(dir, layer.digest().as_ref())?;
         if !path.is_file() {
             return Err(format!("missing layer blob {}", layer.digest()));
         }
