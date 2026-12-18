@@ -20,6 +20,7 @@ fn sample_report() -> ScanReport {
         files_skipped: 0,
         partial: false,
         suppressed: vec![],
+        dependency_graph: Vec::new(),
         findings: vec![CryptoFinding {
             id: "f1".into(),
             fingerprint: "fp1".into(),

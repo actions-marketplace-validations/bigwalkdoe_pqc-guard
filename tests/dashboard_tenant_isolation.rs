@@ -38,6 +38,7 @@ fn report() -> ScanReport {
         files_skipped: 0,
         partial: false,
         suppressed: vec![],
+        dependency_graph: Vec::new(),
         findings: vec![finding("f1")],
         warnings: vec![],
         counts: Counts {

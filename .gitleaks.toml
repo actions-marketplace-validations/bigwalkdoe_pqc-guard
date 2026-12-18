@@ -7,9 +7,10 @@ title = "pqc-guard gitleaks config"
 useDefault = true
 
 [allowlist]
-description = "Intentional redaction canary fixtures"
+description = "Intentional redaction canary fixtures and vendored third-party crates"
 paths = [
   '''tests/redaction_canary\.rs''',
   '''tests/walker\.rs''',
   '''src/scanner/mod\.rs''',
+  '''vendor/''',
 ]

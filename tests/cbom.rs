@@ -1,6 +1,7 @@
 use chrono::{TimeZone, Utc};
 use pqc_guard::cbom::cyclonedx::to_cbom;
 use pqc_guard::scanner::ScanReport;
+use pqc_guard::scanner::binary::{CryptoKind, DependencyGraphFinding};
 use pqc_guard::scanner::rules::{Counts, CryptoFinding, QuantumRisk};
 
 fn finding(primitive: &str, risk: QuantumRisk, line: usize) -> CryptoFinding {
@@ -29,9 +30,25 @@ fn report(findings: Vec<CryptoFinding>) -> ScanReport {
         files_skipped: 0,
         partial: false,
         suppressed: vec![],
+        dependency_graph: Vec::new(),
         findings,
         warnings: vec![],
         counts: Counts::default(),
+    }
+}
+
+fn dep_graph_finding() -> DependencyGraphFinding {
+    DependencyGraphFinding {
+        id: "dg-1".into(),
+        fingerprint: "fp-dg-1".into(),
+        rule_id: "pqc-binary-dep-graph".into(),
+        file_path: "bin/app".into(),
+        primitive: "RSA".into(),
+        kind: CryptoKind::Asymmetric,
+        link: Some("dynamic".into()),
+        linked_lib: "libcrypto.so.3".into(),
+        risk: QuantumRisk::Critical,
+        code_snippet: "RSA imports from libcrypto.so.3".into(),
     }
 }
 
@@ -114,4 +131,61 @@ fn partial_coverage_is_explicit_in_bom_metadata() {
     assert_eq!(get("pqc-guard:partial"), "true");
     assert_eq!(get("pqc-guard:filesSkipped"), "2");
     assert!(get("pqc-guard:warnings").contains("too large"));
+}
+
+#[test]
+fn dependency_graph_findings_appear_as_library_components() {
+    let mut r = report(vec![]);
+    r.dependency_graph = vec![dep_graph_finding()];
+    let bom = to_cbom(&r, Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap());
+    let comps = bom["components"].as_array().unwrap();
+    assert_eq!(comps.len(), 1);
+    let lib = comps.iter().find(|c| c["type"] == "library").unwrap();
+    assert_eq!(lib["bom-ref"], "dg-1");
+    assert_eq!(lib["name"], "libcrypto.so.3(RSA)");
+    assert_eq!(lib["data"]["name"], "libcrypto.so.3");
+    assert_eq!(lib["data"]["properties"]["primitive"], "RSA");
+    assert_eq!(lib["data"]["properties"]["link"], "dynamic");
+    assert_eq!(lib["data"]["properties"]["risk"], "critical");
+    let rels = lib["relationships"].as_array().unwrap();
+    assert_eq!(rels.len(), 1);
+    assert_eq!(rels[0]["rel"], "depends-on");
+    assert_eq!(rels[0]["ref"], "libcrypto.so.3");
+}
+
+#[test]
+fn empty_dependency_graph_leaves_cbom_unchanged() {
+    let a = to_cbom(
+        &report(vec![]),
+        Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap(),
+    );
+    assert_eq!(a["components"].as_array().unwrap().len(), 0);
+}
+
+#[test]
+fn scan_report_serializes_dependency_graph() {
+    let mut r = report(vec![]);
+    r.dependency_graph = vec![dep_graph_finding()];
+    let json = serde_json::to_string(&r).unwrap();
+    assert!(json.contains("dependency_graph"));
+    assert!(json.contains("libcrypto.so.3"));
+    // Round-trip
+    let r2: ScanReport = serde_json::from_str(&json).unwrap();
+    assert_eq!(r2.dependency_graph.len(), 1);
+    assert_eq!(r2.dependency_graph[0].linked_lib, "libcrypto.so.3");
+}
+
+#[test]
+fn scan_report_deserializes_without_dependency_graph_field() {
+    // Old JSON (without dependency_graph) must still deserialize (backward compat).
+    let json = r#"{
+        "root": "/repo",
+        "files_scanned": 1,
+        "files_skipped": 0,
+        "findings": [],
+        "warnings": [],
+        "counts": {"total": 0, "critical": 0, "moderate": 0, "by_language": {}}
+    }"#;
+    let r: ScanReport = serde_json::from_str(json).unwrap();
+    assert!(r.dependency_graph.is_empty());
 }
