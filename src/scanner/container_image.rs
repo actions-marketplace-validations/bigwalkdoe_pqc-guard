@@ -140,6 +140,33 @@ const CLASSICAL_CRYPTO_PACKAGES: &[&str] = &[
     "luks",
 ];
 
+/// Where a container image comes from.
+pub enum ImageSource {
+    Tarball(PathBuf),
+    Layout(PathBuf),
+    Registry(crate::scanner::registry::ImageReference),
+}
+
+/// Resolve a path (and optional image reference) to a concrete input form.
+pub fn resolve_source(path: &Path, image: Option<&str>) -> Result<ImageSource, String> {
+    if let Some(reference) = image {
+        return Ok(ImageSource::Registry(
+            crate::scanner::registry::parse_reference(reference)?,
+        ));
+    }
+    if path.is_dir() && path.join("oci-layout").is_file() {
+        return Ok(ImageSource::Layout(path.to_path_buf()));
+    }
+    let lower = path.to_string_lossy().to_ascii_lowercase();
+    if lower.ends_with(".tar") || lower.ends_with(".tar.gz") || lower.ends_with(".tgz") {
+        return Ok(ImageSource::Tarball(path.to_path_buf()));
+    }
+    Err(format!(
+        "unsupported container input {}: expected .tar/.tar.gz/.tgz, an OCI layout directory (oci-layout marker), or --image <reference>",
+        path.display()
+    ))
+}
+
 /// Scan a container image tarball.
 pub fn scan_container_image(
     path: &Path,
@@ -809,5 +836,41 @@ mod tests {
             !packages.iter().any(|p| p.name == "host-secret"),
             "must not follow symlink outside extraction root: {packages:?}"
         );
+    }
+}
+#[cfg(test)]
+mod resolve_tests {
+    use super::*;
+
+    #[test]
+    fn resolve_source_detects_input_forms() {
+        let dir = tempfile::tempdir().unwrap();
+        let tarball = dir.path().join("img.tar");
+        std::fs::write(&tarball, b"x").unwrap();
+        let gz = dir.path().join("img.tar.gz");
+        std::fs::write(&gz, b"x").unwrap();
+        let layout = dir.path().join("layout");
+        std::fs::create_dir_all(&layout).unwrap();
+        std::fs::write(
+            layout.join("oci-layout"),
+            br#"{"imageLayoutVersion":"1.0.0"}"#,
+        )
+        .unwrap();
+
+        assert!(matches!(
+            resolve_source(&tarball, None).unwrap(),
+            ImageSource::Tarball(_)
+        ));
+        assert!(matches!(
+            resolve_source(&gz, None).unwrap(),
+            ImageSource::Tarball(_)
+        ));
+        assert!(matches!(
+            resolve_source(&layout, None).unwrap(),
+            ImageSource::Layout(_)
+        ));
+        let plain = dir.path().join("plain.txt");
+        std::fs::write(&plain, b"x").unwrap();
+        assert!(resolve_source(&plain, None).is_err());
     }
 }

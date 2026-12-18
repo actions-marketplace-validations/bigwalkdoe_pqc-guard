@@ -17,6 +17,7 @@ pub mod container;
 pub mod container_image;
 pub mod deps;
 pub mod engine;
+pub mod registry;
 pub mod rules;
 pub mod secrets;
 pub mod tls_endpoint;
