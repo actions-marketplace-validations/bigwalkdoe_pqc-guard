@@ -30,6 +30,7 @@ fn report(findings: Vec<CryptoFinding>) -> ScanReport {
         files_skipped: 0,
         partial: false,
         suppressed: vec![],
+        dependency_graph: Vec::new(),
         findings,
         warnings: vec![],
         counts: Counts::default(),

@@ -9,6 +9,7 @@ fn report(path: &str, risk: QuantumRisk) -> ScanReport {
         files_skipped: 0,
         partial: false,
         suppressed: vec![],
+        dependency_graph: Vec::new(),
         findings: vec![CryptoFinding {
             id: "i".into(),
             fingerprint: "fp-1".into(),

@@ -128,7 +128,7 @@ pub struct Primitive {
 }
 
 /// A single dependency-graph finding connecting a crypto primitive to its linked library.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DependencyGraphFinding {
     pub id: String,
     pub fingerprint: String,
