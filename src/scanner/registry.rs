@@ -229,8 +229,13 @@ fn fetch_token(
 }
 
 /// Parse `Bearer realm="...",service="..."` into (realm, service).
+/// The scheme is case-insensitive per RFC 7235.
 fn parse_www_authenticate(header: &str) -> Option<(String, Option<String>)> {
-    let rest = header.strip_prefix("Bearer ")?;
+    let scheme_len = header.find(' ')?;
+    if !header[..scheme_len].eq_ignore_ascii_case("bearer") {
+        return None;
+    }
+    let rest = &header[scheme_len + 1..];
     let mut realm = None;
     let mut service = None;
     for part in rest.split(',') {
@@ -531,6 +536,15 @@ mod tests {
         );
         assert_eq!(r.manifest_ref(), "sha256:abc");
         assert_eq!(r.tag.as_deref(), Some("tag"));
+    }
+
+    #[test]
+    fn lowercase_bearer_challenge_is_accepted() {
+        let (realm, service) =
+            parse_www_authenticate(r#"bearer realm="https://auth.example/token",service="reg""#)
+                .unwrap();
+        assert_eq!(realm, "https://auth.example/token");
+        assert_eq!(service.as_deref(), Some("reg"));
     }
 
     #[test]
