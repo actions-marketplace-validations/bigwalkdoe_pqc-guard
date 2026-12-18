@@ -180,10 +180,31 @@ pub fn scan_container_image_source(
     source: &ImageSource,
     limits: &ScanLimits,
 ) -> Result<ContainerScanResult, String> {
+    scan_source_with_endpoint(
+        source,
+        limits,
+        None,
+        std::time::Instant::now() + limits.max_runtime,
+    )
+}
+
+/// Same as [`scan_container_image_source`] with an explicit registry endpoint (test seam)
+/// and pull deadline.
+pub(crate) fn scan_source_with_endpoint(
+    source: &ImageSource,
+    limits: &ScanLimits,
+    endpoint: Option<&str>,
+    deadline: std::time::Instant,
+) -> Result<ContainerScanResult, String> {
     let materialized = match source {
         ImageSource::Tarball(path) => parse_oci_tarball(path)?,
         ImageSource::Layout(dir) => parse_oci_layout(dir)?,
-        ImageSource::Registry(_) => return Err("registry source requires pull_image".to_string()),
+        ImageSource::Registry(reference) => match endpoint {
+            Some(endpoint) => {
+                crate::scanner::registry::pull_image_from(endpoint, reference, limits, deadline)?
+            }
+            None => crate::scanner::registry::pull_image(reference, limits, deadline)?,
+        },
     };
     scan_materialized(materialized, limits)
 }
@@ -981,6 +1002,16 @@ mod tests {
         let limits = ScanLimits::default();
         let err = scan_container_image_source(&source, &limits).unwrap_err();
         assert!(err.contains("missing layer blob"), "{err}");
+    }
+
+    #[test]
+    fn scan_directory_recognizes_oci_layout_root() {
+        let dir = tempfile::tempdir().unwrap();
+        let layout = build_layout(dir.path(), true);
+        let report =
+            crate::scanner::scan_directory_with_limits(&layout, ScanLimits::default()).unwrap();
+        assert_eq!(report.files_scanned, 1);
+        assert!(report.findings.iter().any(|f| f.primitive == "PKG-openssl"));
     }
 }
 #[cfg(test)]
