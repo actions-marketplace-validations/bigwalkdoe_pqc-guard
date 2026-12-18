@@ -29,11 +29,12 @@ pub fn parse_headers(bytes: &[u8]) -> Result<BinaryInfo, String> {
                 format: BinaryFormat::Elf,
                 arch: Some(format!("{:?}", elf.header.e_machine)),
                 kind: Some(format!("{:?}", elf.header.e_type)),
-                entry: Some(elf.header.e_entry as u64),
+                entry: Some(elf.header.e_entry),
             })
         }
         BinaryFormat::MachO => {
-            let macho = goblin::mach::MachO::parse(bytes, 0).map_err(|e| format!("Mach-O parse: {e}"))?;
+            let macho =
+                goblin::mach::MachO::parse(bytes, 0).map_err(|e| format!("Mach-O parse: {e}"))?;
             Ok(BinaryInfo {
                 format: BinaryFormat::MachO,
                 arch: Some(format!("{:?}", macho.header.cputype)),
@@ -56,7 +57,12 @@ pub fn parse_headers(bytes: &[u8]) -> Result<BinaryInfo, String> {
 
 /// Detect binary format from magic bytes.
 pub fn detect_format(bytes: &[u8]) -> BinaryFormat {
-    if bytes.len() >= 4 && bytes[0] == 0x7f && bytes[1] == b'E' && bytes[2] == b'L' && bytes[3] == b'F' {
+    if bytes.len() >= 4
+        && bytes[0] == 0x7f
+        && bytes[1] == b'E'
+        && bytes[2] == b'L'
+        && bytes[3] == b'F'
+    {
         BinaryFormat::Elf
     } else if bytes.len() >= 4
         && ((bytes[0] == 0xfe && bytes[1] == 0xed && bytes[2] == 0xfa && bytes[3] == 0xce)
@@ -67,7 +73,7 @@ pub fn detect_format(bytes: &[u8]) -> BinaryFormat {
             || (bytes[0] == 0xbe && bytes[1] == 0xba && bytes[2] == 0xfe && bytes[3] == 0xca))
     {
         BinaryFormat::MachO
-    } else if bytes.len() >= 2 && bytes[0] == b'M' && bytes[1] == b'Z' {
+    } else if bytes.starts_with(b"MZ") {
         BinaryFormat::Pe
     } else {
         BinaryFormat::Unknown
@@ -85,6 +91,335 @@ const CRYPTO_MARKERS: &[&str] = &[
     "ECDSA_",
     "EVP_PKEY",
 ];
+
+const CRYPTO_SYMBOL_KEYWORDS: &[&str] = &[
+    "RSA_", "ECDSA_", "DSA_", "DH_", "EVP_PKEY", "EC_KEY", "ECDH_", "AES_", "ChaCha20", "CHACHA",
+    "SHA256", "SHA384", "SHA512", "SHA1_", "MD5_", "PBKDF2", "HKDF", "BLAKE2",
+];
+
+const CRYPTO_LIB_MARKERS: &[&str] = &[
+    "libcrypto",
+    "libssl",
+    "libring",
+    "liboqs",
+    "libgcrypt",
+    "libgnutls",
+    "libwolfssl",
+    "libmbedcrypto",
+    "libnss3",
+    "libsodium",
+];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CryptoKind {
+    Asymmetric,
+    Symmetric,
+    Hash,
+    Kdf,
+    Library,
+}
+
+#[derive(Debug, Clone)]
+pub struct Primitive {
+    pub name: String,
+    pub kind: CryptoKind,
+    pub link: Option<String>, // "dynamic" | "static" | "unknown"
+}
+
+/// Extract crypto-related symbol names from an ELF.
+pub fn extract_crypto_symbols_elf(elf: &goblin::elf::Elf) -> Vec<String> {
+    let mut out = Vec::new();
+    for sym in elf.dynsyms.iter().chain(elf.syms.iter()) {
+        if sym.st_name == 0 {
+            continue;
+        }
+        // try dynstrtab then strtab
+        let name = elf
+            .dynstrtab
+            .get_at(sym.st_name)
+            .or_else(|| elf.strtab.get_at(sym.st_name));
+        if let Some(name) = name {
+            if CRYPTO_SYMBOL_KEYWORDS.iter().any(|k| name.contains(k)) {
+                out.push(name.to_string());
+            }
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// Extract dynamic library dependencies (DT_NEEDED) from an ELF.
+pub fn extract_dynamic_deps_elf(elf: &goblin::elf::Elf) -> Vec<String> {
+    let mut out: Vec<String> = elf.libraries.iter().map(|s| s.to_string()).collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// Extract crypto-related imports and linked libs from a PE.
+pub fn extract_crypto_symbols_pe(pe: &goblin::pe::PE) -> Vec<String> {
+    let mut out = Vec::new();
+    for imp in &pe.imports {
+        let name = imp.name.as_ref();
+        if CRYPTO_SYMBOL_KEYWORDS.iter().any(|k| name.contains(k)) {
+            out.push(name.to_string());
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+pub fn extract_dynamic_deps_pe(pe: &goblin::pe::PE) -> Vec<String> {
+    let mut out: Vec<String> = pe.libraries.iter().map(|s| s.to_string()).collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// Extract crypto-related symbols/imports and libs from a Mach-O.
+pub fn extract_crypto_symbols_macho(macho: &goblin::mach::MachO) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Ok(imports) = macho.imports() {
+        for imp in imports {
+            let name = imp.name;
+            if CRYPTO_SYMBOL_KEYWORDS.iter().any(|k| name.contains(k)) {
+                out.push(name.to_string());
+            }
+        }
+    }
+    // also scan symbols
+    if let Some(syms) = macho.symbols.as_ref() {
+        for (name, _n) in syms.iter().flatten() {
+            if CRYPTO_SYMBOL_KEYWORDS.iter().any(|k| name.contains(k)) {
+                out.push(name.to_string());
+            }
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+pub fn extract_dynamic_deps_macho(macho: &goblin::mach::MachO) -> Vec<String> {
+    let mut out: Vec<String> = macho.libs.iter().map(|s| s.to_string()).collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// Classify crypto primitives from symbols and dependency names.
+pub fn classify_primitives(symbols: &[String], deps: &[String]) -> Vec<Primitive> {
+    let mut prims: Vec<Primitive> = Vec::new();
+    let has_dynamic_crypto_lib = deps.iter().any(|d| {
+        CRYPTO_LIB_MARKERS
+            .iter()
+            .any(|m| d.to_lowercase().contains(&m.to_lowercase()))
+    });
+    let link_for = |_sym: &str| -> Option<String> {
+        // If symbol appears and a crypto lib is dynamically linked, assume dynamic; otherwise unknown/static.
+        if has_dynamic_crypto_lib {
+            Some("dynamic".to_string())
+        } else {
+            Some("unknown".to_string())
+        }
+    };
+
+    let mut seen: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    let push = |prims: &mut Vec<Primitive>,
+                seen: &mut std::collections::BTreeSet<String>,
+                name: &str,
+                kind: CryptoKind,
+                link: Option<String>| {
+        let key = name.to_string();
+        if seen.insert(key.clone()) {
+            prims.push(Primitive {
+                name: key,
+                kind,
+                link,
+            });
+        }
+    };
+
+    let sym_has = |needle: &str| symbols.iter().any(|s| s.contains(needle));
+    let sym_has_any = |needles: &[&str]| {
+        symbols
+            .iter()
+            .any(|s| needles.iter().any(|n| s.contains(n)))
+    };
+
+    if sym_has("RSA_") || sym_has("EVP_PKEY_RSA") {
+        push(
+            &mut prims,
+            &mut seen,
+            "RSA",
+            CryptoKind::Asymmetric,
+            link_for("RSA"),
+        );
+    }
+    if sym_has("ECDSA_") || sym_has("ECDH_") || sym_has("EC_KEY") {
+        push(
+            &mut prims,
+            &mut seen,
+            "ECDSA/ECDH",
+            CryptoKind::Asymmetric,
+            link_for("ECDSA"),
+        );
+    }
+    if sym_has("DSA_") {
+        push(
+            &mut prims,
+            &mut seen,
+            "DSA",
+            CryptoKind::Asymmetric,
+            link_for("DSA"),
+        );
+    }
+    if sym_has("DH_") && !sym_has("ECDH_") {
+        push(
+            &mut prims,
+            &mut seen,
+            "DH",
+            CryptoKind::Asymmetric,
+            link_for("DH"),
+        );
+    }
+    if sym_has("AES_") {
+        push(
+            &mut prims,
+            &mut seen,
+            "AES",
+            CryptoKind::Symmetric,
+            link_for("AES"),
+        );
+    }
+    if sym_has_any(&["ChaCha20", "CHACHA"]) {
+        push(
+            &mut prims,
+            &mut seen,
+            "ChaCha20",
+            CryptoKind::Symmetric,
+            link_for("CHACHA"),
+        );
+    }
+    if sym_has_any(&["SHA256", "SHA384", "SHA512", "SHA1_"]) {
+        push(
+            &mut prims,
+            &mut seen,
+            "SHA",
+            CryptoKind::Hash,
+            link_for("SHA"),
+        );
+    }
+    if sym_has("MD5_") {
+        push(
+            &mut prims,
+            &mut seen,
+            "MD5",
+            CryptoKind::Hash,
+            link_for("MD5"),
+        );
+    }
+    if sym_has("PBKDF2") {
+        push(
+            &mut prims,
+            &mut seen,
+            "PBKDF2",
+            CryptoKind::Kdf,
+            link_for("PBKDF2"),
+        );
+    }
+    if sym_has("HKDF") {
+        push(
+            &mut prims,
+            &mut seen,
+            "HKDF",
+            CryptoKind::Kdf,
+            link_for("HKDF"),
+        );
+    }
+
+    // If no primitive symbols but crypto libs are linked, emit library-only markers
+    if prims.is_empty() {
+        for dep in deps {
+            let lower = dep.to_lowercase();
+            for marker in CRYPTO_LIB_MARKERS {
+                if lower.contains(&marker.to_lowercase()) {
+                    push(
+                        &mut prims,
+                        &mut seen,
+                        marker,
+                        CryptoKind::Library,
+                        Some("dynamic".to_string()),
+                    );
+                }
+            }
+        }
+    }
+    prims
+}
+
+/// Build findings from classified primitives and deps.
+pub fn build_findings(
+    rel: &str,
+    primitives: &[Primitive],
+    deps: &[String],
+    arch: Option<&str>,
+) -> Vec<CryptoFinding> {
+    if primitives.is_empty() {
+        return vec![];
+    }
+    let crypto_deps: Vec<String> = deps
+        .iter()
+        .filter(|d| {
+            CRYPTO_LIB_MARKERS
+                .iter()
+                .any(|m| d.to_lowercase().contains(&m.to_lowercase()))
+        })
+        .cloned()
+        .collect();
+    let dep_str = if crypto_deps.is_empty() {
+        "none".to_string()
+    } else {
+        crypto_deps.join(",")
+    };
+    let arch_str = arch.unwrap_or("unknown");
+
+    primitives
+        .iter()
+        .map(|p| {
+            let risk = match p.kind {
+                CryptoKind::Library => QuantumRisk::Moderate,
+                _ => QuantumRisk::Critical,
+            };
+            let link = p.link.clone().unwrap_or_else(|| "unknown".to_string());
+            let primitive = format!("BIN-{}", p.name);
+            let fingerprint = uuid5(&format!("{rel}binary:{primitive}:{link}:{dep_str}"));
+            let id = uuid5(&format!("{fingerprint}1"));
+            let snippet = format!(
+                "primitive={}, kind={:?}, link={}, deps={}, arch={}",
+                p.name, p.kind, link, dep_str, arch_str
+            );
+            CryptoFinding {
+                id,
+                fingerprint,
+                rule_id: "pqc-binary-crypto".to_string(),
+                file_path: rel.to_string(),
+                line_start: 1,
+                line_end: 1,
+                language: "binary".to_string(),
+                primitive,
+                bits: None,
+                curve: None,
+                risk,
+                code_snippet: snippet,
+                nist_replacement: "Inspect linked crypto libraries for PQC readiness".to_string(),
+                recommended_crate_or_pkg: "openssl / ring / liboqs".to_string(),
+            }
+        })
+        .collect()
+}
 
 pub fn is_binary(path: &Path) -> bool {
     use std::io::Read;
@@ -112,21 +447,10 @@ pub fn max_binary_bytes() -> usize {
         .unwrap_or(DEFAULT_MAX_BINARY_BYTES)
 }
 
-pub fn scan_binary(root: &Path, path: &Path, max_bytes: u64) -> Result<Vec<CryptoFinding>, String> {
-    let rel = path
-        .strip_prefix(root)
-        .unwrap_or(path)
-        .display()
-        .to_string();
-    let (file, _canonical, len) = super::open_regular_within_root(root, path, max_bytes)?;
-    let mut bytes = Vec::with_capacity(len.min(max_bytes) as usize);
-    file.take(max_bytes)
-        .read_to_end(&mut bytes)
-        .map_err(|error| error.to_string())?;
-    // extract printable ASCII runs >= 6
+fn extract_printable_strings(bytes: &[u8]) -> Vec<String> {
     let mut strings = Vec::new();
     let mut cur = String::new();
-    for &b in &bytes {
+    for &b in bytes {
         if (32..=126).contains(&b) {
             cur.push(b as char);
         } else {
@@ -140,7 +464,10 @@ pub fn scan_binary(root: &Path, path: &Path, max_bytes: u64) -> Result<Vec<Crypt
     if cur.len() >= 6 {
         strings.push(cur);
     }
+    strings
+}
 
+fn fallback_string_scan(rel: &str, strings: &[String]) -> Vec<CryptoFinding> {
     let mut found_markers: Vec<&str> = Vec::new();
     for m in CRYPTO_MARKERS {
         if strings.iter().any(|s| s.contains(m)) {
@@ -148,16 +475,16 @@ pub fn scan_binary(root: &Path, path: &Path, max_bytes: u64) -> Result<Vec<Crypt
         }
     }
     if found_markers.is_empty() {
-        return Ok(vec![]);
+        return vec![];
     }
     let primitive = format!("BIN-{}", found_markers.join(","));
     let fingerprint = uuid5(&format!("{rel}\x1fbinary:{primitive}"));
     let id = uuid5(&format!("{fingerprint}\x1f1"));
-    Ok(vec![CryptoFinding {
+    vec![CryptoFinding {
         id,
         fingerprint,
         rule_id: "pqc-binary-crypto".to_string(),
-        file_path: rel,
+        file_path: rel.to_string(),
         line_start: 1,
         line_end: 1,
         language: "binary".to_string(),
@@ -168,7 +495,80 @@ pub fn scan_binary(root: &Path, path: &Path, max_bytes: u64) -> Result<Vec<Crypt
         code_snippet: found_markers.join(", "),
         nist_replacement: "Inspect linked crypto libraries for PQC readiness".to_string(),
         recommended_crate_or_pkg: "openssl / ring / liboqs".to_string(),
-    }])
+    }]
+}
+
+pub fn scan_binary(root: &Path, path: &Path, max_bytes: u64) -> Result<Vec<CryptoFinding>, String> {
+    let rel = path
+        .strip_prefix(root)
+        .unwrap_or(path)
+        .display()
+        .to_string();
+    let (file, _canonical, len) = super::open_regular_within_root(root, path, max_bytes)?;
+    let mut bytes = Vec::with_capacity(len.min(max_bytes) as usize);
+    file.take(max_bytes)
+        .read_to_end(&mut bytes)
+        .map_err(|error| error.to_string())?;
+
+    // Try structured parse (ELF/Mach-O/PE) for richer findings.
+    let structured = (|| -> Option<Vec<CryptoFinding>> {
+        match detect_format(&bytes) {
+            BinaryFormat::Elf => {
+                let elf = goblin::elf::Elf::parse(&bytes).ok()?;
+                let symbols = extract_crypto_symbols_elf(&elf);
+                let deps = extract_dynamic_deps_elf(&elf);
+                let arch = Some(format!("{:?}", elf.header.e_machine));
+                let prims = classify_primitives(&symbols, &deps);
+                if prims.is_empty() {
+                    // Also consider string markers for crypto libs not in symtab but present
+                    let strings = extract_printable_strings(&bytes);
+                    let mut found: Vec<&str> = Vec::new();
+                    for m in CRYPTO_MARKERS {
+                        if strings.iter().any(|s| s.contains(m)) {
+                            found.push(m);
+                        }
+                    }
+                    if found.is_empty() {
+                        return Some(vec![]);
+                    }
+                    // fall back to string findings but mark as structured-parsed (no primitive symbols)
+                    return None; // let fallback handle to preserve exact behavior
+                }
+                Some(build_findings(&rel, &prims, &deps, arch.as_deref()))
+            }
+            BinaryFormat::MachO => {
+                let macho = goblin::mach::MachO::parse(&bytes, 0).ok()?;
+                let symbols = extract_crypto_symbols_macho(&macho);
+                let deps = extract_dynamic_deps_macho(&macho);
+                let arch = Some(format!("{:?}", macho.header.cputype));
+                let prims = classify_primitives(&symbols, &deps);
+                if prims.is_empty() {
+                    return None;
+                }
+                Some(build_findings(&rel, &prims, &deps, arch.as_deref()))
+            }
+            BinaryFormat::Pe => {
+                let pe = goblin::pe::PE::parse(&bytes).ok()?;
+                let symbols = extract_crypto_symbols_pe(&pe);
+                let deps = extract_dynamic_deps_pe(&pe);
+                let arch = Some(format!("{:?}", pe.header.coff_header.machine));
+                let prims = classify_primitives(&symbols, &deps);
+                if prims.is_empty() {
+                    return None;
+                }
+                Some(build_findings(&rel, &prims, &deps, arch.as_deref()))
+            }
+            BinaryFormat::Unknown => None,
+        }
+    })();
+
+    if let Some(findings) = structured {
+        return Ok(findings);
+    }
+
+    // Fallback: string-marker heuristic (original behavior)
+    let strings = extract_printable_strings(&bytes);
+    Ok(fallback_string_scan(&rel, &strings))
 }
 
 fn uuid5(name: &str) -> String {
@@ -182,11 +582,52 @@ mod tests {
     use std::io::Write;
 
     #[test]
+    fn classifies_rsa_import_as_critical_dynamic() {
+        let prims = classify_primitives(
+            &["RSA_public_encrypt".to_string()],
+            &["libcrypto.so.3".to_string()],
+        );
+        assert_eq!(prims.len(), 1);
+        assert_eq!(prims[0].name, "RSA");
+        assert_eq!(prims[0].kind, CryptoKind::Asymmetric);
+        assert_eq!(prims[0].link.as_deref(), Some("dynamic"));
+        let findings = build_findings(
+            "a.out",
+            &prims,
+            &["libcrypto.so.3".to_string()],
+            Some("x86_64"),
+        );
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].risk, QuantumRisk::Critical);
+        assert!(findings[0].primitive.contains("RSA"));
+        assert!(findings[0].code_snippet.contains("libcrypto.so.3"));
+    }
+
+    #[test]
+    fn lib_only_dep_is_moderate() {
+        let prims = classify_primitives(&[], &["libcrypto.so.3".to_string()]);
+        assert!(!prims.is_empty());
+        let findings = build_findings(
+            "a.out",
+            &prims,
+            &["libcrypto.so.3".to_string()],
+            Some("x86_64"),
+        );
+        assert!(findings.iter().all(|f| f.risk == QuantumRisk::Moderate));
+    }
+
+    #[test]
     fn detects_elf_mach_o_pe_formats() {
         assert_eq!(detect_format(&[0x7f, b'E', b'L', b'F']), BinaryFormat::Elf);
-        assert_eq!(detect_format(&[0xfe, 0xed, 0xfa, 0xce]), BinaryFormat::MachO);
-        assert_eq!(detect_format(&[0xcf, 0xfa, 0xed, 0xfe]), BinaryFormat::MachO);
-        assert_eq!(detect_format(&[b'M', b'Z']), BinaryFormat::Pe);
+        assert_eq!(
+            detect_format(&[0xfe, 0xed, 0xfa, 0xce]),
+            BinaryFormat::MachO
+        );
+        assert_eq!(
+            detect_format(&[0xcf, 0xfa, 0xed, 0xfe]),
+            BinaryFormat::MachO
+        );
+        assert_eq!(detect_format(b"MZ"), BinaryFormat::Pe);
         assert_eq!(detect_format(&[0, 0, 0, 0]), BinaryFormat::Unknown);
     }
 
@@ -264,7 +705,7 @@ mod tests {
     fn bounded_read_finds_markers_without_slurping_beyond_cap() {
         let path = std::env::temp_dir().join("pqc-guard-bounded.bin");
         let mut data = vec![0x7f, b'E', b'L', b'F', 0];
-        data.extend_from_slice(b"libcrypto ");
+        data.extend_from_slice(b"libcrypto\0");
         data.extend(std::iter::repeat_n(b'A', 1024));
         std::fs::write(&path, &data).unwrap();
         let findings = scan_binary(Path::new("/"), &path, 2048).unwrap();
