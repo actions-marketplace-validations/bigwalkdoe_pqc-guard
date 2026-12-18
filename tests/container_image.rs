@@ -204,7 +204,8 @@ fn parse_manifest_extracts_layers_and_config() {
     let tar_data = create_minimal_oci_tarball();
     let tmp = NamedTempFile::new().unwrap();
     fs::write(tmp.path(), tar_data).unwrap();
-    let layout = parse_oci_tarball(tmp.path()).unwrap();
+    let materialized = parse_oci_tarball(tmp.path()).unwrap();
+    let layout = &materialized.layout;
     assert_eq!(layout.layer_paths.len(), 2);
     assert!(layout.config.history().is_some());
 }
@@ -214,8 +215,9 @@ fn base_image_from_history_from_instruction() {
     let tar_data = create_minimal_oci_tarball();
     let tmp = NamedTempFile::new().unwrap();
     fs::write(tmp.path(), tar_data).unwrap();
-    let layout = parse_oci_tarball(tmp.path()).unwrap();
-    let base = identify_base_image(&layout).unwrap();
+    let materialized = parse_oci_tarball(tmp.path()).unwrap();
+    let layout = &materialized.layout;
+    let base = identify_base_image(layout).unwrap();
     assert!(base.name.contains("ubuntu"));
     assert_eq!(base.tag, Some("22.04".to_string()));
 }
@@ -225,7 +227,8 @@ fn layer_inventory_finds_openssl_in_run_layer() {
     let tar_data = create_minimal_oci_tarball();
     let tmp = NamedTempFile::new().unwrap();
     fs::write(tmp.path(), tar_data).unwrap();
-    let layout = parse_oci_tarball(tmp.path()).unwrap();
+    let materialized = parse_oci_tarball(tmp.path()).unwrap();
+    let layout = &materialized.layout;
     // second layer (index 1) is the RUN layer
     let layer_path = &layout.layer_paths[1];
     let pkgs = inventory_layer(layer_path, &ScanLimits::default()).unwrap();
