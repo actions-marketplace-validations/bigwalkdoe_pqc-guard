@@ -6,6 +6,7 @@ use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
 use crate::scanner::ScanReport;
+use crate::scanner::binary::DependencyGraphFinding;
 use crate::scanner::rules::{CryptoFinding, QuantumRisk, RULES};
 
 /// Current time, honoring `SOURCE_DATE_EPOCH` for reproducible builds.
@@ -31,6 +32,12 @@ pub fn to_cbom(report: &ScanReport, timestamp: DateTime<Utc>) -> Value {
         .iter()
         .map(|(name, findings)| component(name, findings))
         .collect();
+
+    // Add dependency graph findings as library components
+    for dg in &report.dependency_graph {
+        components.push(component_dependency_graph(dg));
+    }
+
     components.sort_by(|a, b| {
         a["bom-ref"]
             .as_str()
@@ -168,6 +175,32 @@ fn slug(name: &str) -> String {
         }
     }
     slug.trim_matches('-').to_string()
+}
+
+fn component_dependency_graph(dg: &DependencyGraphFinding) -> Value {
+    json!({
+        "type": "library",
+        "bom-ref": dg.id,
+        "name": format!("{}({})", dg.linked_lib, dg.primitive),
+        "data": {
+            "name": dg.linked_lib,
+            "version": None::<String>,
+            "purl": None::<String>,
+            "properties": {
+                "primitive": dg.primitive,
+                "kind": format!("{:?}", dg.kind),
+                "link": dg.link.as_deref().unwrap_or("unknown"),
+                "risk": dg.risk.as_str()
+            }
+        },
+        "relationships": [
+            {
+                "rel": "depends-on",
+                "type": "dependency",
+                "ref": dg.linked_lib
+            }
+        ]
+    })
 }
 
 fn cbom_primitive(family: &str, functions: &BTreeSet<String>) -> &'static str {

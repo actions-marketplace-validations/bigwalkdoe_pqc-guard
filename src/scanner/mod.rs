@@ -68,6 +68,8 @@ pub struct ScanReport {
     pub files_scanned: usize,
     pub files_skipped: usize,
     pub findings: Vec<CryptoFinding>,
+    #[serde(default)]
+    pub dependency_graph: Vec<binary::DependencyGraphFinding>,
     pub warnings: Vec<String>,
     pub counts: Counts,
     /// True when a configured resource budget stopped the scan early. The report still
@@ -219,6 +221,7 @@ pub fn scan_single_file(path: &Path) -> Result<ScanReport, ScanError> {
         files_scanned,
         files_skipped,
         findings,
+        dependency_graph: Vec::new(),
         warnings,
         counts,
         partial,
@@ -253,6 +256,7 @@ pub fn scan_directory_with_limits(
     let mut discovered_bytes = 0u64;
     let mut files_scanned = 0usize;
     let mut files_skipped = 0usize;
+    let mut dependency_graph: Vec<binary::DependencyGraphFinding> = Vec::new();
 
     let paths = match enumerate_root_files(root) {
         Ok(paths) => paths,
@@ -424,9 +428,14 @@ pub fn scan_directory_with_limits(
                 continue;
             }
         };
-        match crate::scanner::binary::scan_binary(root, &safe_path, limits.max_binary_bytes) {
-            Ok(binary_findings) => {
+        match crate::scanner::binary::scan_binary_with_graph(
+            root,
+            &safe_path,
+            limits.max_binary_bytes,
+        ) {
+            Ok((binary_findings, graph_findings)) => {
                 findings.extend(binary_findings);
+                dependency_graph.extend(graph_findings);
                 files_scanned += 1;
             }
             Err(reason) => {
@@ -510,6 +519,7 @@ pub fn scan_directory_with_limits(
         files_scanned,
         files_skipped,
         findings,
+        dependency_graph,
         warnings,
         counts,
         partial,

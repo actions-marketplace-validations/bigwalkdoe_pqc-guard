@@ -51,6 +51,7 @@ fn report_row(repo: &str, primitives: &[&str]) -> ReportRow {
             },
             partial: false,
             suppressed: vec![],
+            dependency_graph: Vec::new(),
         },
     }
 }
