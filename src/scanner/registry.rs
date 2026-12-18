@@ -615,4 +615,40 @@ mod tests {
             Some(format!("sha256:{}", "b".repeat(64)))
         );
     }
+
+    #[test]
+    fn scan_source_pulls_registry_source() {
+        let layer = write_dpkg_layer();
+        let config =
+            br#"{"architecture":"amd64","os":"linux","rootfs":{"type":"layers","diff_ids":[]}}"#
+                .to_vec();
+        let manifest = serde_json::json!({
+            "schemaVersion": 2,
+            "mediaType": "application/vnd.oci.image.manifest.v1+json",
+            "config": {"mediaType": "application/vnd.oci.image.config.v1+json", "digest": format!("sha256:{}", sha256_bytes(&config)), "size": config.len()},
+            "layers": [{"mediaType": "application/vnd.oci.image.layer.v1.tar", "digest": format!("sha256:{}", sha256_bytes(&layer)), "size": layer.len()}]
+        })
+        .to_string();
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let base = format!("http://{addr}");
+        let layer_response = http_response("200 OK", &[], &layer);
+        let responses = registry_responses(&base, &manifest, &config, layer_response);
+        std::thread::spawn(move || serve_requests(listener, responses));
+
+        let source = crate::scanner::container_image::ImageSource::Registry(
+            parse_reference("test/repo:latest").unwrap(),
+        );
+        let limits = ScanLimits::default();
+        let deadline = std::time::Instant::now() + limits.max_runtime;
+        let result = crate::scanner::container_image::scan_source_with_endpoint(
+            &source,
+            &limits,
+            Some(&base),
+            deadline,
+        )
+        .unwrap();
+        assert!(!result.layers.is_empty());
+    }
 }

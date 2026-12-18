@@ -134,6 +134,28 @@ pub fn scan_directory(root: &Path) -> Result<ScanReport, ScanError> {
     scan_directory_with_limits(root, ScanLimits::from_env())
 }
 
+/// Pull a container image by reference and scan it into a report.
+pub fn scan_image_reference(reference: &str) -> Result<ScanReport, ScanError> {
+    let limits = ScanLimits::from_env();
+    let source = crate::scanner::container_image::resolve_source(Path::new("."), Some(reference))
+        .map_err(ScanError::Io)?;
+    let result = crate::scanner::container_image::scan_container_image_source(&source, &limits)
+        .map_err(ScanError::Io)?;
+    let findings = result.findings;
+    let counts = counts_for(&findings);
+    Ok(ScanReport {
+        root: reference.to_string(),
+        files_scanned: 1,
+        files_skipped: 0,
+        findings,
+        dependency_graph: Vec::new(),
+        warnings: Vec::new(),
+        counts,
+        partial: false,
+        suppressed: Vec::new(),
+    })
+}
+
 /// Scan a single file (e.g., container image tarball) and return a report.
 pub fn scan_single_file(path: &Path) -> Result<ScanReport, ScanError> {
     let metadata = fs::metadata(path).map_err(|error| ScanError::Io(error.to_string()))?;
@@ -243,6 +265,37 @@ pub fn scan_directory_with_limits(
     let root = &root
         .canonicalize()
         .map_err(|error| ScanError::Io(error.to_string()))?;
+
+    // An OCI image layout directory is a single container image, not a tree of files.
+    if root.join("oci-layout").is_file() {
+        let source = crate::scanner::container_image::ImageSource::Layout(root.to_path_buf());
+        let mut findings = Vec::new();
+        let mut warnings = Vec::new();
+        let mut files_scanned = 0usize;
+        let mut files_skipped = 0usize;
+        match crate::scanner::container_image::scan_container_image_source(&source, &limits) {
+            Ok(result) => {
+                findings.extend(result.findings);
+                files_scanned += 1;
+            }
+            Err(reason) => {
+                warnings.push(format!("{}: skipped ({reason})", root.display()));
+                files_skipped += 1;
+            }
+        }
+        let counts = counts_for(&findings);
+        return Ok(ScanReport {
+            root: root.to_string_lossy().to_string(),
+            files_scanned,
+            files_skipped,
+            findings,
+            dependency_graph: Vec::new(),
+            warnings,
+            counts,
+            partial: false,
+            suppressed: Vec::new(),
+        });
+    }
 
     let started = Instant::now();
     let deadline = started + limits.max_runtime;

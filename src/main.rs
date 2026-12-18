@@ -44,6 +44,10 @@ struct ScanArgs {
     #[arg(default_value = ".")]
     path: PathBuf,
 
+    /// Pull and scan a container image reference (e.g. nginx:latest) instead of a path.
+    #[arg(long)]
+    image: Option<String>,
+
     /// Output format.
     #[arg(long, value_enum, default_value_t = Format::Table)]
     format: Format,
@@ -186,7 +190,9 @@ fn run() -> Result<ExitCode> {
 
 fn run_scan(args: ScanArgs) -> Result<ExitCode> {
     // If path is a single file (e.g., container image tarball), scan it directly
-    let report = if args.path.is_file() {
+    let report = if let Some(image) = &args.image {
+        pqc_guard::scanner::scan_image_reference(image)?
+    } else if args.path.is_file() {
         scan_single_file(&args.path)?
     } else {
         scan_directory(&args.path)?
