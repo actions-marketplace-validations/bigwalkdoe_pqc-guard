@@ -140,16 +140,83 @@ const CLASSICAL_CRYPTO_PACKAGES: &[&str] = &[
     "luks",
 ];
 
+/// Where a container image comes from.
+pub enum ImageSource {
+    Tarball(PathBuf),
+    Layout(PathBuf),
+    Registry(crate::scanner::registry::ImageReference),
+}
+
+/// Resolve a path (and optional image reference) to a concrete input form.
+pub fn resolve_source(path: &Path, image: Option<&str>) -> Result<ImageSource, String> {
+    if let Some(reference) = image {
+        return Ok(ImageSource::Registry(
+            crate::scanner::registry::parse_reference(reference)?,
+        ));
+    }
+    if path.is_dir() && path.join("oci-layout").is_file() {
+        return Ok(ImageSource::Layout(path.to_path_buf()));
+    }
+    let lower = path.to_string_lossy().to_ascii_lowercase();
+    if lower.ends_with(".tar") || lower.ends_with(".tar.gz") || lower.ends_with(".tgz") {
+        return Ok(ImageSource::Tarball(path.to_path_buf()));
+    }
+    Err(format!(
+        "unsupported container input {}: expected .tar/.tar.gz/.tgz, an OCI layout directory (oci-layout marker), or --image <reference>",
+        path.display()
+    ))
+}
+
 /// Scan a container image tarball.
 pub fn scan_container_image(
     path: &Path,
     limits: &ScanLimits,
 ) -> Result<ContainerScanResult, String> {
-    // Parse the OCI tarball
-    let layout = parse_oci_tarball(path)?;
+    scan_container_image_source(&ImageSource::Tarball(path.to_path_buf()), limits)
+}
+
+/// Scan a container image from any supported input form.
+pub fn scan_container_image_source(
+    source: &ImageSource,
+    limits: &ScanLimits,
+) -> Result<ContainerScanResult, String> {
+    scan_source_with_endpoint(
+        source,
+        limits,
+        None,
+        std::time::Instant::now() + limits.max_runtime,
+    )
+}
+
+/// Same as [`scan_container_image_source`] with an explicit registry endpoint (test seam)
+/// and pull deadline.
+pub(crate) fn scan_source_with_endpoint(
+    source: &ImageSource,
+    limits: &ScanLimits,
+    endpoint: Option<&str>,
+    deadline: std::time::Instant,
+) -> Result<ContainerScanResult, String> {
+    let materialized = match source {
+        ImageSource::Tarball(path) => parse_oci_tarball(path)?,
+        ImageSource::Layout(dir) => parse_oci_layout(dir)?,
+        ImageSource::Registry(reference) => match endpoint {
+            Some(endpoint) => {
+                crate::scanner::registry::pull_image_from(endpoint, reference, limits, deadline)?
+            }
+            None => crate::scanner::registry::pull_image(reference, limits, deadline)?,
+        },
+    };
+    scan_materialized(materialized, limits)
+}
+
+fn scan_materialized(
+    materialized: MaterializedImage,
+    limits: &ScanLimits,
+) -> Result<ContainerScanResult, String> {
+    let layout = &materialized.layout;
 
     // Identify base image from manifest history
-    let base_image = identify_base_image(&layout);
+    let base_image = identify_base_image(layout);
 
     // Inventory packages for each layer
     let mut layers = Vec::new();
@@ -186,15 +253,34 @@ pub fn scan_container_image(
     })
 }
 
+/// Open a tar archive, transparently decompressing gzip.
+/// zstd is rejected with a clear message instead of a confusing tar parse error.
+fn open_tar_reader(path: &Path) -> Result<Archive<Box<dyn std::io::Read>>, String> {
+    use std::io::{Read, Seek};
+    let mut file = std::fs::File::open(path).map_err(|e| format!("Failed to open tarball: {e}"))?;
+    let mut magic = [0u8; 4];
+    let n = file.read(&mut magic).map_err(|e| e.to_string())?;
+    file.seek(std::io::SeekFrom::Start(0))
+        .map_err(|e| e.to_string())?;
+    if n >= 4 && magic == [0x28, 0xb5, 0x2f, 0xfd] {
+        return Err("unsupported layer compression: zstd".to_string());
+    }
+    let reader: Box<dyn std::io::Read> = if n >= 2 && magic[..2] == [0x1f, 0x8b] {
+        Box::new(flate2::read::GzDecoder::new(file))
+    } else {
+        Box::new(file)
+    };
+    Ok(Archive::new(reader))
+}
+
 /// Parse an OCI tarball into manifest, config, and layer paths.
-pub fn parse_oci_tarball(path: &Path) -> Result<OciLayout, String> {
+pub fn parse_oci_tarball(path: &Path) -> Result<MaterializedImage, String> {
     // Extract tarball to temporary directory
     let temp_dir = TempDir::new().map_err(|e| format!("Failed to create temp dir: {}", e))?;
     let extract_path = temp_dir.path();
 
     // Open and extract the tarball
-    let file = std::fs::File::open(path).map_err(|e| format!("Failed to open tarball: {}", e))?;
-    let mut archive = Archive::new(file);
+    let mut archive = open_tar_reader(path)?;
     archive
         .unpack(extract_path)
         .map_err(|e| format!("Failed to extract tarball: {}", e))?;
@@ -241,19 +327,86 @@ pub fn parse_oci_tarball(path: &Path) -> Result<OciLayout, String> {
         }
     }
 
-    // Store temp_dir to keep extracted files alive (leak intentionally for layer access)
-    // The temp_dir will be cleaned up when the function returns, but we need the layer
-    // tarballs to persist. We'll extract them on-demand in inventory_layer.
-    std::mem::forget(temp_dir);
+    // The extraction directory is owned by the returned MaterializedImage, which keeps the
+    // layer tarballs alive for the duration of the scan and cleans up on drop.
 
-    Ok(OciLayout {
-        manifest,
-        config,
-        layer_paths,
+    Ok(MaterializedImage {
+        layout: OciLayout {
+            manifest,
+            config,
+            layer_paths,
+        },
+        _dir: Some(temp_dir),
+    })
+}
+
+/// An image whose blobs are materialized on disk. Owns the extraction directory (if any)
+/// so layer paths stay valid while the scan runs and nothing leaks afterwards.
+#[derive(Debug)]
+pub struct MaterializedImage {
+    pub layout: OciLayout,
+    _dir: Option<TempDir>,
+}
+impl MaterializedImage {
+    pub(crate) fn new(layout: OciLayout, dir: Option<TempDir>) -> Self {
+        Self { layout, _dir: dir }
+    }
+
+    #[cfg(test)]
+    pub fn temp_path(&self) -> Option<&Path> {
+        self._dir.as_ref().map(|dir| dir.path())
+    }
+}
+
+/// Path of a digest-addressed blob inside an OCI layout directory.
+fn layout_blob_path(dir: &Path, digest: &str) -> Result<PathBuf, String> {
+    let hex = digest
+        .strip_prefix("sha256:")
+        .ok_or_else(|| format!("unsupported digest {digest}"))?;
+    Ok(dir.join("blobs").join("sha256").join(hex))
+}
+
+fn read_layout_blob(dir: &Path, digest: &str) -> Result<Vec<u8>, String> {
+    let path = layout_blob_path(dir, digest)?;
+    std::fs::read(&path).map_err(|e| format!("Failed to read blob {digest}: {e}"))
+}
+
+/// Parse an OCI image layout directory (oci-layout + index.json + blobs/sha256).
+pub fn parse_oci_layout(dir: &Path) -> Result<MaterializedImage, String> {
+    let index_bytes = std::fs::read(dir.join("index.json"))
+        .map_err(|e| format!("Failed to read index.json: {e}"))?;
+    let index: oci_spec::image::ImageIndex = serde_json::from_slice(&index_bytes)
+        .map_err(|e| format!("Failed to parse index.json: {e}"))?;
+    let descriptor = index
+        .manifests()
+        .first()
+        .ok_or("no manifests in index.json")?;
+    let manifest_bytes = read_layout_blob(dir, descriptor.digest().as_ref())?;
+    let manifest: oci_spec::image::ImageManifest = serde_json::from_slice(&manifest_bytes)
+        .map_err(|e| format!("Failed to parse manifest blob: {e}"))?;
+    let config_bytes = read_layout_blob(dir, manifest.config().digest().as_ref())?;
+    let config: oci_spec::image::ImageConfiguration = serde_json::from_slice(&config_bytes)
+        .map_err(|e| format!("Failed to parse config blob: {e}"))?;
+    let mut layer_paths = Vec::new();
+    for layer in manifest.layers() {
+        let path = layout_blob_path(dir, layer.digest().as_ref())?;
+        if !path.is_file() {
+            return Err(format!("missing layer blob {}", layer.digest()));
+        }
+        layer_paths.push(path);
+    }
+    Ok(MaterializedImage {
+        layout: OciLayout {
+            manifest,
+            config,
+            layer_paths,
+        },
+        _dir: None,
     })
 }
 
 /// Internal representation of an extracted OCI image layout.
+#[derive(Debug)]
 pub struct OciLayout {
     pub manifest: oci_spec::image::ImageManifest,
     pub config: oci_spec::image::ImageConfiguration,
@@ -330,9 +483,7 @@ pub fn inventory_layer(layer_path: &Path, limits: &ScanLimits) -> Result<Vec<Pac
     let temp_dir = TempDir::new().map_err(|e| format!("Failed to create temp dir: {}", e))?;
     let extract_path = temp_dir.path();
 
-    let file =
-        std::fs::File::open(layer_path).map_err(|e| format!("Failed to open layer: {}", e))?;
-    let mut archive = Archive::new(file);
+    let mut archive = open_tar_reader(layer_path)?;
     archive
         .unpack(extract_path)
         .map_err(|e| format!("Failed to extract layer: {}", e))?;
@@ -351,10 +502,30 @@ pub fn inventory_layer(layer_path: &Path, limits: &ScanLimits) -> Result<Vec<Pac
     Ok(packages)
 }
 
+/// Resolve a package-database path inside the extraction root, refusing symlinks and
+/// anything that escapes the root. Returns None when the path is absent or unsafe.
+/// Callers decide whether they expect a file or a directory.
+fn safe_db_path(root: &Path, rel: &Path) -> Option<PathBuf> {
+    let candidate = root.join(rel);
+    let meta = std::fs::symlink_metadata(&candidate).ok()?;
+    if meta.file_type().is_symlink() {
+        return None;
+    }
+    let canonical_root = root.canonicalize().ok()?;
+    let canonical = candidate.canonicalize().ok()?;
+    if canonical.starts_with(&canonical_root) {
+        Some(canonical)
+    } else {
+        None
+    }
+}
+
 /// Parse dpkg status file.
 fn parse_dpkg_status(root: &Path) -> Result<Vec<PackageInfo>, String> {
-    let status_path = root.join("var").join("lib").join("dpkg").join("status");
-    if !status_path.exists() {
+    let Some(status_path) = safe_db_path(root, Path::new("var/lib/dpkg/status")) else {
+        return Ok(Vec::new());
+    };
+    if !status_path.is_file() {
         return Ok(Vec::new());
     }
 
@@ -394,11 +565,17 @@ fn parse_dpkg_status(root: &Path) -> Result<Vec<PackageInfo>, String> {
 
 /// Parse RPM database (simplified - uses rpm command if available, otherwise scans for .rpm files).
 fn parse_rpm_database(root: &Path) -> Result<Vec<PackageInfo>, String> {
+    let Some(dbpath) = safe_db_path(root, Path::new("var/lib/rpm")) else {
+        return Ok(Vec::new());
+    };
+    if !dbpath.is_dir() {
+        return Ok(Vec::new());
+    }
     // Try using rpm command if available
     let output = Command::new("rpm")
         .args([
             "--dbpath",
-            &root.join("var").join("lib").join("rpm").to_string_lossy(),
+            &dbpath.to_string_lossy(),
             "-qa",
             "--qf",
             "%{NAME} %{VERSION}-%{RELEASE}\n",
@@ -429,16 +606,14 @@ fn parse_rpm_database(root: &Path) -> Result<Vec<PackageInfo>, String> {
 
 /// Parse APK database (Alpine).
 fn parse_apk_database(root: &Path) -> Result<Vec<PackageInfo>, String> {
-    let db_path = root.join("lib").join("apk").join("db");
-    if !db_path.exists() {
+    let Some(installed_path) = safe_db_path(root, Path::new("lib/apk/db/installed")) else {
         return Ok(Vec::new());
-    }
+    };
 
     let mut packages = Vec::new();
 
     // Read installed packages index
-    let installed_path = db_path.join("installed");
-    if installed_path.exists() {
+    if installed_path.is_file() {
         let content = std::fs::read_to_string(&installed_path)
             .map_err(|e| format!("Failed to read apk installed: {}", e))?;
         for line in content.lines() {
@@ -550,4 +725,328 @@ fn sha256_hex(input: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(input.as_bytes());
     hex::encode(hasher.finalize())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn write_dpkg_layer() -> Vec<u8> {
+        // tar containing var/lib/dpkg/status with one installed package
+        let mut tar_bytes = Vec::new();
+        let mut builder = tar::Builder::new(&mut tar_bytes);
+        let status = b"Package: openssl\nStatus: install ok installed\nVersion: 3.0.2\n\n";
+        let mut header = tar::Header::new_gnu();
+        header.set_size(status.len() as u64);
+        header.set_mode(0o644);
+        header.set_cksum();
+        builder
+            .append_data(&mut header, "var/lib/dpkg/status", &status[..])
+            .unwrap();
+        builder.finish().unwrap();
+        drop(builder);
+        tar_bytes
+    }
+
+    #[test]
+    fn gzip_compressed_layer_is_inventoried() {
+        use flate2::Compression;
+        use flate2::write::GzEncoder;
+        use std::io::Write;
+
+        let dir = tempfile::tempdir().unwrap();
+        let layer = dir.path().join("layer.tar.gz");
+        let raw = write_dpkg_layer();
+        let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+        encoder.write_all(&raw).unwrap();
+        std::fs::write(&layer, encoder.finish().unwrap()).unwrap();
+
+        let limits = ScanLimits::default();
+        let packages = inventory_layer(&layer, &limits).unwrap();
+        assert!(packages.iter().any(|p| p.name == "openssl"), "{packages:?}");
+    }
+
+    #[test]
+    fn truncated_gzip_layer_errors_cleanly() {
+        let dir = tempfile::tempdir().unwrap();
+        let layer = dir.path().join("layer.tar.gz");
+        let mut raw = vec![0x1f, 0x8b, 0x08, 0x00];
+        raw.extend_from_slice(&[0u8; 10]);
+        std::fs::write(&layer, raw).unwrap();
+
+        let limits = ScanLimits::default();
+        let err = inventory_layer(&layer, &limits).unwrap_err();
+        assert!(err.contains("extract"), "{err}");
+    }
+
+    #[test]
+    fn zstd_layer_is_rejected_with_clear_message() {
+        let dir = tempfile::tempdir().unwrap();
+        let layer = dir.path().join("layer.tar.zst");
+        std::fs::write(&layer, [0x28, 0xb5, 0x2f, 0xfd, 0, 0, 0, 0]).unwrap();
+
+        let limits = ScanLimits::default();
+        let err = inventory_layer(&layer, &limits).unwrap_err();
+        assert!(err.contains("zstd"), "{err}");
+    }
+
+    #[test]
+    fn plain_tar_layer_still_works() {
+        let dir = tempfile::tempdir().unwrap();
+        let layer = dir.path().join("layer.tar");
+        std::fs::write(&layer, write_dpkg_layer()).unwrap();
+
+        let limits = ScanLimits::default();
+        let packages = inventory_layer(&layer, &limits).unwrap();
+        assert!(packages.iter().any(|p| p.name == "openssl"), "{packages:?}");
+    }
+
+    fn sha256_bytes(bytes: &[u8]) -> String {
+        use sha2::{Digest, Sha256};
+        let mut hasher = Sha256::new();
+        hasher.update(bytes);
+        hex::encode(hasher.finalize())
+    }
+
+    fn write_oci_tarball(path: &Path, gzip: bool) {
+        let staging = tempfile::tempdir().unwrap();
+        let root = staging.path();
+        std::fs::create_dir_all(root.join("blobs/sha256")).unwrap();
+        let layer = write_dpkg_layer();
+        let layer_digest = sha256_bytes(&layer);
+        let config = serde_json::json!({"architecture":"amd64","os":"linux","rootfs":{"type":"layers","diff_ids":[]}});
+        let config_bytes = serde_json::to_vec(&config).unwrap();
+        let config_digest = sha256_bytes(&config_bytes);
+        let manifest = serde_json::json!({
+            "schemaVersion": 2,
+            "mediaType": "application/vnd.oci.image.manifest.v1+json",
+            "config": {"mediaType": "application/vnd.oci.image.config.v1+json", "digest": format!("sha256:{config_digest}"), "size": config_bytes.len()},
+            "layers": [{"mediaType": "application/vnd.oci.image.layer.v1.tar", "digest": format!("sha256:{layer_digest}"), "size": layer.len()}]
+        });
+        std::fs::write(
+            root.join("manifest.json"),
+            serde_json::to_vec(&vec![manifest]).unwrap(),
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("blobs/sha256").join(&config_digest),
+            &config_bytes,
+        )
+        .unwrap();
+        std::fs::write(root.join("blobs/sha256").join(&layer_digest), &layer).unwrap();
+
+        let out = std::fs::File::create(path).unwrap();
+        if gzip {
+            let encoder = flate2::write::GzEncoder::new(out, flate2::Compression::default());
+            let mut builder = tar::Builder::new(encoder);
+            builder.append_dir_all(".", root).unwrap();
+            builder.into_inner().unwrap().finish().unwrap();
+        } else {
+            let mut builder = tar::Builder::new(out);
+            builder.append_dir_all(".", root).unwrap();
+            builder.finish().unwrap();
+        }
+    }
+
+    #[test]
+    fn temp_dir_is_removed_when_materialized_image_drops() {
+        let dir = tempfile::tempdir().unwrap();
+        let tarball = dir.path().join("image.tar");
+        write_oci_tarball(&tarball, false);
+
+        let materialized = parse_oci_tarball(&tarball).unwrap();
+        let temp = materialized.temp_path().unwrap().to_path_buf();
+        assert!(temp.exists());
+        drop(materialized);
+        assert!(!temp.exists(), "extraction dir must not leak");
+    }
+
+    #[test]
+    fn layer_with_parent_traversal_entry_does_not_escape() {
+        let dir = tempfile::tempdir().unwrap();
+        let layer = dir.path().join("evil.tar");
+        let mut tar_bytes = Vec::new();
+        let mut builder = tar::Builder::new(&mut tar_bytes);
+        let payload = b"pwned";
+        let mut header = tar::Header::new_gnu();
+        header.set_size(payload.len() as u64);
+        header.set_mode(0o644);
+        // tar::Builder refuses to *create* `..` paths, so write the name bytes raw.
+        let name = b"../evil.txt";
+        header.as_gnu_mut().unwrap().name[..name.len()].copy_from_slice(name);
+        header.set_cksum();
+        builder.append(&header, &payload[..]).unwrap();
+        builder.finish().unwrap();
+        drop(builder);
+        std::fs::write(&layer, &tar_bytes).unwrap();
+
+        let limits = ScanLimits::default();
+        let _ = inventory_layer(&layer, &limits);
+        assert!(!dir.path().parent().unwrap().join("evil.txt").exists());
+    }
+
+    #[test]
+    fn symlinked_dpkg_status_is_not_read_outside_root() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = dir.path().join("host-status");
+        std::fs::write(
+            &outside,
+            "Package: host-secret\nStatus: install ok installed\nVersion: 1\n\n",
+        )
+        .unwrap();
+
+        let layer = dir.path().join("symlink.tar");
+        let mut tar_bytes = Vec::new();
+        let mut builder = tar::Builder::new(&mut tar_bytes);
+        for parent in ["var", "var/lib", "var/lib/dpkg"] {
+            let mut h = tar::Header::new_gnu();
+            h.set_entry_type(tar::EntryType::Directory);
+            h.set_mode(0o755);
+            h.set_size(0);
+            h.set_cksum();
+            builder
+                .append_data(&mut h, parent, std::io::empty())
+                .unwrap();
+        }
+        let mut h = tar::Header::new_gnu();
+        h.set_entry_type(tar::EntryType::Symlink);
+        h.set_size(0);
+        h.set_link_name(&outside).unwrap();
+        h.set_mode(0o777);
+        h.set_cksum();
+        builder
+            .append_data(&mut h, "var/lib/dpkg/status", std::io::empty())
+            .unwrap();
+        builder.finish().unwrap();
+        drop(builder);
+        std::fs::write(&layer, &tar_bytes).unwrap();
+
+        let limits = ScanLimits::default();
+        let packages = inventory_layer(&layer, &limits).unwrap();
+        assert!(
+            !packages.iter().any(|p| p.name == "host-secret"),
+            "must not follow symlink outside extraction root: {packages:?}"
+        );
+    }
+
+    /// Build an OCI layout under `root`; when `include_layer` is false the layer blob is omitted.
+    fn build_layout(root: &Path, include_layer: bool) -> PathBuf {
+        let layout = root.join("layout");
+        std::fs::create_dir_all(layout.join("blobs/sha256")).unwrap();
+        std::fs::write(
+            layout.join("oci-layout"),
+            br#"{"imageLayoutVersion":"1.0.0"}"#,
+        )
+        .unwrap();
+
+        let layer = write_dpkg_layer();
+        let layer_digest = sha256_bytes(&layer);
+        let config = serde_json::json!({"architecture":"amd64","os":"linux","rootfs":{"type":"layers","diff_ids":[]}});
+        let config_bytes = serde_json::to_vec(&config).unwrap();
+        let config_digest = sha256_bytes(&config_bytes);
+
+        let manifest = serde_json::json!({
+            "schemaVersion": 2,
+            "mediaType": "application/vnd.oci.image.manifest.v1+json",
+            "config": {"mediaType": "application/vnd.oci.image.config.v1+json", "digest": format!("sha256:{config_digest}"), "size": config_bytes.len()},
+            "layers": [{"mediaType": "application/vnd.oci.image.layer.v1.tar", "digest": format!("sha256:{layer_digest}"), "size": layer.len()}]
+        });
+        let manifest_bytes = serde_json::to_vec(&manifest).unwrap();
+        let manifest_digest = sha256_bytes(&manifest_bytes);
+
+        std::fs::write(
+            layout.join("blobs/sha256").join(&config_digest),
+            &config_bytes,
+        )
+        .unwrap();
+        if include_layer {
+            std::fs::write(layout.join("blobs/sha256").join(&layer_digest), &layer).unwrap();
+        }
+        std::fs::write(
+            layout.join("blobs/sha256").join(&manifest_digest),
+            &manifest_bytes,
+        )
+        .unwrap();
+        std::fs::write(
+            layout.join("index.json"),
+            serde_json::to_vec(&serde_json::json!({
+                "schemaVersion": 2,
+                "manifests": [{"mediaType": "application/vnd.oci.image.manifest.v1+json", "digest": format!("sha256:{manifest_digest}"), "size": manifest_bytes.len()}]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        layout
+    }
+
+    #[test]
+    fn oci_layout_directory_scans_like_a_tarball() {
+        let dir = tempfile::tempdir().unwrap();
+        let layout = build_layout(dir.path(), true);
+        let source = resolve_source(&layout, None).unwrap();
+        let limits = ScanLimits::default();
+        let result = scan_container_image_source(&source, &limits).unwrap();
+        assert!(!result.layers.is_empty());
+        assert!(
+            result.findings.iter().any(|f| f.primitive == "PKG-openssl"),
+            "{:?}",
+            result.findings
+        );
+    }
+
+    #[test]
+    fn layout_with_missing_layer_blob_errors_cleanly() {
+        let dir = tempfile::tempdir().unwrap();
+        let layout = build_layout(dir.path(), false);
+        let source = resolve_source(&layout, None).unwrap();
+        let limits = ScanLimits::default();
+        let err = scan_container_image_source(&source, &limits).unwrap_err();
+        assert!(err.contains("missing layer blob"), "{err}");
+    }
+
+    #[test]
+    fn scan_directory_recognizes_oci_layout_root() {
+        let dir = tempfile::tempdir().unwrap();
+        let layout = build_layout(dir.path(), true);
+        let report =
+            crate::scanner::scan_directory_with_limits(&layout, ScanLimits::default()).unwrap();
+        assert_eq!(report.files_scanned, 1);
+        assert!(report.findings.iter().any(|f| f.primitive == "PKG-openssl"));
+    }
+}
+#[cfg(test)]
+mod resolve_tests {
+    use super::*;
+
+    #[test]
+    fn resolve_source_detects_input_forms() {
+        let dir = tempfile::tempdir().unwrap();
+        let tarball = dir.path().join("img.tar");
+        std::fs::write(&tarball, b"x").unwrap();
+        let gz = dir.path().join("img.tar.gz");
+        std::fs::write(&gz, b"x").unwrap();
+        let layout = dir.path().join("layout");
+        std::fs::create_dir_all(&layout).unwrap();
+        std::fs::write(
+            layout.join("oci-layout"),
+            br#"{"imageLayoutVersion":"1.0.0"}"#,
+        )
+        .unwrap();
+
+        assert!(matches!(
+            resolve_source(&tarball, None).unwrap(),
+            ImageSource::Tarball(_)
+        ));
+        assert!(matches!(
+            resolve_source(&gz, None).unwrap(),
+            ImageSource::Tarball(_)
+        ));
+        assert!(matches!(
+            resolve_source(&layout, None).unwrap(),
+            ImageSource::Layout(_)
+        ));
+        let plain = dir.path().join("plain.txt");
+        std::fs::write(&plain, b"x").unwrap();
+        assert!(resolve_source(&plain, None).is_err());
+    }
 }
