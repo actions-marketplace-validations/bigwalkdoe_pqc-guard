@@ -214,4 +214,14 @@ https://arcvanti-devtools.fly.dev/catalog/
 
 Evaluate locally. For supported/production use, get a commercial license at [Arcvanti Devtools](https://arcvanti-devtools.fly.dev/catalog/) — or get the [Bundle](https://arcvanti-devtools.fly.dev/catalog/) for all tools.
 
+### Activate a license
+
+```bash
+export DEVTOOLS_LICENSE_KEY="your-license-key"
+export DEVTOOLS_ENFORCE=1
+pqc-guard --help
+```
+
+License validation is opt-in. When `DEVTOOLS_ENFORCE=1`, `pqc-guard` validates the key once at startup against the Arcvanti license server (`LICENSE_SERVER` overrides the default). When unset, no license check runs.
+
 # GitLab CI integration - trigger CI
