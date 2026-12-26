@@ -3,6 +3,7 @@ pub mod cbom;
 #[cfg(feature = "dashboard")]
 pub mod dashboard;
 pub mod license;
+pub mod license_sdk;
 pub mod mcp;
 pub mod playbook;
 pub mod scanner;
